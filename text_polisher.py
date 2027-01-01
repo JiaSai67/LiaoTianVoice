@@ -24,31 +24,29 @@ DEFAULT_DICT_PATH = os.path.join(APP_DIR, "user_dict.json")
 _PUNCT_RE = re.compile(r"[\s，。！？、；：「」『』（）()\[\]{}.,!?;:'\"…—\-]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
-# 明確「話還沒說完」的句中詞彙：後方若緊接停頓誤斷的「。」則自動移除（避免停頓思考亂斷句）
-_NO_PERIOD_AFTER_WORDS = sorted(
+# 嚴格保守模式：僅處理「絕不會作為句尾結尾」的明確多字連接詞，且一律改為逗號「，」而非刪除！
+# （移除所有單字規則如「的/能/用/是/要」，避免誤傷「功能。」「沒用。」「改錯的。」「設計的。」）
+_SAFE_COMMA_CONNECTORS = sorted(
     [
-        "其實", "因為", "所以", "然後", "而且", "但是", "不過", "如果", "雖然", "就是",
-        "還是", "或者", "比如說", "例如說", "也就是", "尤其是", "甚至於", "也就是說",
-        "這個", "那個", "這種", "那種", "這些", "那些", "這樣", "那樣", "有些", "一些",
-        "一點", "非常", "比較", "稍微", "直接", "自動", "強制", "完全", "全部", "必須",
-        "只能", "只是", "只要", "只有", "甚至", "到底", "究竟", "怎麼", "為什麼",
-        "有沒有", "會不會", "能不能", "是不是", "改成", "變成", "做到", "透過", "沒有",
-        "不是", "不要", "可以", "應該", "可能", "需要", "想要", "覺得", "認為", "發現",
-        "知道", "希望", "確保", "避免", "已經", "目前", "現在", "剛剛", "並且", "同時",
-        "以及", "關於", "對於", "除了", "由於", "根據", "按照", "為了", "不管", "無論",
-        "先", "並", "再", "也", "還", "會", "是", "在", "的", "把", "被", "對", "讓",
-        "去", "給", "從", "跟", "和", "與", "往", "向", "像", "把", "將", "能", "要",
-        "想", "用", "說", "看", "到", "來", "很", "更", "最", "都", "就", "才", "又",
-        "卻", "或", "而", "但", "且", "若", "如", "因", "為", "之", "於",
+        "但是", "不過", "而且", "因為", "所以", "然後", "如果", "雖然",
+        "也就是說", "比如說", "例如說", "接下來", "另一方面", "除此之外",
+        "因此", "於是", "反而",
     ],
     key=len,
     reverse=True,
 )
-_NO_PERIOD_WORDS_RE = re.compile(
-    "(" + "|".join(re.escape(w) for w in _NO_PERIOD_AFTER_WORDS) + ")。(?=[\\u4e00-\\u9fffA-Za-z0-9])"
+_SAFE_COMMA_RE = re.compile(
+    "(" + "|".join(re.escape(w) for w in _SAFE_COMMA_CONNECTORS) + ")。(?=[\\u4e00-\\u9fffA-Za-z0-9])"
 )
-# 適合改成逗號的明確轉折／連接詞
-_COMMA_AFTER_WORDS = {"但是", "不過", "然後", "所以", "因為", "而且", "如果", "雖然", "也就是說", "比如說", "例如說"}
+# 極少數「絕對後面需要接賓語」的多字詞：停頓句號改為空（避免出現「改成，完成」怪句）
+_SAFE_REMOVE_PERIOD_WORDS = sorted(
+    ["改成", "變成", "透過", "關於", "對於", "根據", "按照", "由於", "為了"],
+    key=len,
+    reverse=True,
+)
+_SAFE_REMOVE_RE = re.compile(
+    "(" + "|".join(re.escape(w) for w in _SAFE_REMOVE_PERIOD_WORDS) + ")。(?=[\\u4e00-\\u9fffA-Za-z0-9])"
+)
 
 
 def _normalize_fuzzy_syllable(syl: str) -> str:
@@ -145,16 +143,21 @@ def polish_punctuation(text: str) -> tuple[str, list[str]]:
         logs.append("修正衝突標點：「。，」→「，」")
         cur = new_cur
 
-    # 3. 處理思考停頓誤斷在詞彙中間的「。」
-    def _fix_pause_period(match: re.Match[str]) -> str:
+    # 3. 保守型連接詞修整：誤斷句號改回「，」，絕不直接刪掉原本的停頓
+    def _to_comma(match: re.Match[str]) -> str:
         word = match.group(1)
-        if word in _COMMA_AFTER_WORDS:
-            logs.append(f"停頓改逗號：「{word}。」→「{word}，」")
-            return f"{word}，"
-        logs.append(f"去停頓句號：「{word}。」→「{word}」")
+        logs.append(f"連接詞句號改逗號：「{word}。」→「{word}，」")
+        return f"{word}，"
+
+    cur = _SAFE_COMMA_RE.sub(_to_comma, cur)
+
+    # 4. 僅對極少數後面必接賓語的多字詞去除誤斷句號
+    def _remove_period(match: re.Match[str]) -> str:
+        word = match.group(1)
+        logs.append(f"介詞／動詞去誤斷句號：「{word}。」→「{word}」")
         return word
 
-    cur = _NO_PERIOD_WORDS_RE.sub(_fix_pause_period, cur)
+    cur = _SAFE_REMOVE_RE.sub(_remove_period, cur)
 
     return cur.strip(), logs
 
