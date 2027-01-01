@@ -111,6 +111,23 @@ def apply_click_through(hwnd: int) -> None:
         print(f"[win32_bridge] 套用穿透樣式失敗: {e}")
 
 
+def place_below_taskbar(hwnd: int) -> None:
+    """將覆蓋層維持在所有一般視窗之上、但嚴格置於 Windows 工作列 (Shell_TrayWnd) 之下。"""
+    if not hwnd:
+        return
+    try:
+        tray = win32gui.FindWindow("Shell_TrayWnd", None)
+        if not tray:
+            return
+        tray_ex = win32gui.GetWindowLong(tray, GWL_EXSTYLE)
+        if not (tray_ex & win32con.WS_EX_TOPMOST):
+            return
+        flags = win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE
+        user32.SetWindowPos(hwnd, tray, 0, 0, 0, 0, flags)
+    except Exception:
+        pass
+
+
 def get_foreground_hwnd() -> int:
     try:
         return int(win32gui.GetForegroundWindow())

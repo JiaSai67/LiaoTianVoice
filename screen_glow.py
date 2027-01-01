@@ -52,14 +52,17 @@ class ScreenEdgeGlow(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         try:
-            win32_bridge.apply_click_through(int(self.winId()))
+            hwnd = int(self.winId())
+            win32_bridge.apply_click_through(hwnd)
+            win32_bridge.place_below_taskbar(hwnd)
         except Exception:
             pass
 
     def _fit_screen(self) -> None:
         screen = QApplication.primaryScreen()
         if screen:
-            self.setGeometry(screen.geometry())
+            # 四邊內縮 2px，避免 Windows 誤判為全螢幕 topmost 覆蓋層而鎖住「自動隱藏工作列」的滑鼠喚醒！
+            self.setGeometry(screen.geometry().adjusted(2, 2, -2, -2))
 
     def set_enabled(self, enabled: bool) -> None:
         self._enabled = bool(enabled)
@@ -81,10 +84,12 @@ class ScreenEdgeGlow(QWidget):
         self._fit_screen()
         if not self.isVisible():
             self.show()
-            try:
-                win32_bridge.apply_click_through(int(self.winId()))
-            except Exception:
-                pass
+        try:
+            hwnd = int(self.winId())
+            win32_bridge.apply_click_through(hwnd)
+            win32_bridge.place_below_taskbar(hwnd)
+        except Exception:
+            pass
         if not self._timer.isActive():
             self._timer.start()
         self.update()
