@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeyEvent, QPainter, QPen
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 import theme_utils
 import win32_bridge
@@ -217,3 +224,175 @@ class LivePreviewBanner(QWidget):
             self._display_string(),
         )
         painter.end()
+
+
+class _SubmitTextEdit(QPlainTextEdit):
+    """Enter 直接送出貼上；Shift+Enter 換行；Esc 取消。"""
+
+    submit_requested = Signal()
+    cancel_requested = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                super().keyPressEvent(event)
+                return
+            event.accept()
+            self.submit_requested.emit()
+            return
+        if key == Qt.Key.Key_Escape:
+            event.accept()
+            self.cancel_requested.emit()
+            return
+        super().keyPressEvent(event)
+
+
+class PreviewEditorPopup(QWidget):
+    """辨識完成後的可編輯預覽確認窗：直接在此改錯字，按 Enter 立即自動學習並貼回目標視窗。"""
+
+    submitted = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._original_text = ""
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 6, 6, 6)
+        root.setSpacing(0)
+
+        self._card = QWidget(self)
+        self._card.setObjectName("previewEditorCard")
+        cl = QVBoxLayout(self._card)
+        cl.setContentsMargins(14, 10, 14, 10)
+        cl.setSpacing(8)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(6)
+        self._lbl_title = QLabel("編輯預覽（修改錯字後將自動學習）")
+        self._lbl_title.setFont(theme_utils.make_font(9, bold=True))
+        self._lbl_target = QLabel("")
+        self._lbl_target.setFont(theme_utils.make_font(8))
+        hdr.addWidget(self._lbl_title)
+        hdr.addStretch(1)
+        hdr.addWidget(self._lbl_target)
+        cl.addLayout(hdr)
+
+        self._editor = _SubmitTextEdit(self._card)
+        self._editor.setFont(theme_utils.make_font(10))
+        self._editor.setMinimumWidth(360)
+        self._editor.setMaximumWidth(540)
+        self._editor.setMinimumHeight(56)
+        self._editor.setMaximumHeight(150)
+        self._editor.submit_requested.connect(self._on_submit)
+        self._editor.cancel_requested.connect(self._on_cancel)
+        cl.addWidget(self._editor)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self._lbl_hint = QLabel("Enter 貼上並學習 · Shift+Enter 換行 · Esc 取消")
+        self._lbl_hint.setFont(theme_utils.make_font(8))
+        self._btn_cancel = QPushButton("取消")
+        self._btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_cancel.clicked.connect(self._on_cancel)
+        self._btn_ok = QPushButton("貼上並學習")
+        self._btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_ok.clicked.connect(self._on_submit)
+        btn_row.addWidget(self._lbl_hint, 1)
+        btn_row.addWidget(self._btn_cancel)
+        btn_row.addWidget(self._btn_ok)
+        cl.addLayout(btn_row)
+
+        root.addWidget(self._card)
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        p = theme_utils.palette()
+        self._card.setStyleSheet(
+            f"#previewEditorCard {{ background-color: {p['bg_card']}; "
+            f"border: 1.6px solid {p['accent']}; border-radius: 12px; }}"
+        )
+        self._lbl_title.setStyleSheet(f"color: {p['accent']}; background: transparent;")
+        self._lbl_target.setStyleSheet(f"color: {p['text_muted']}; background: transparent;")
+        self._lbl_hint.setStyleSheet(f"color: {p['text_muted']}; background: transparent;")
+        self._editor.setStyleSheet(
+            f"QPlainTextEdit {{ background-color: {p['bg_window']}; color: {p['text']}; "
+            f"border: 1px solid {p['border']}; border-radius: 8px; padding: 6px 8px; }}"
+        )
+        self._btn_cancel.setStyleSheet(
+            f"QPushButton {{ background: transparent; color: {p['text']}; "
+            f"border: 1px solid {p['border']}; border-radius: 6px; padding: 5px 12px; }}"
+            f"QPushButton:hover {{ border-color: {p['error']}; color: {p['error']}; }}"
+        )
+        self._btn_ok.setStyleSheet(
+            f"QPushButton {{ background-color: {p['accent']}; color: #111111; font-weight: 600; "
+            f"border: none; border-radius: 6px; padding: 5px 14px; }}"
+        )
+
+    def open_for_edit(
+        self,
+        text: str,
+        anchor_rect: QRect,
+        target_title: str = "",
+        prefer_below: bool = True,
+        align_left: bool = True,
+    ) -> None:
+        self._apply_theme()
+        self._original_text = text
+        self._editor.setPlainText(text)
+        # 游標放到最後方便立即按 Enter 或修改錯字
+        cur = self._editor.textCursor()
+        cur.movePosition(cur.MoveOperation.End)
+        self._editor.setTextCursor(cur)
+
+        short_tgt = (target_title or "").strip()
+        if len(short_tgt) > 22:
+            short_tgt = short_tgt[:21] + "…"
+        self._lbl_target.setText(f"貼回：{short_tgt}" if short_tgt else "")
+
+        # 依文字長度動態調整寬高
+        fm = QFontMetrics(theme_utils.make_font(10))
+        desired_w = max(390, min(540, fm.horizontalAdvance(text) + 70))
+        lines_rect = fm.boundingRect(
+            0, 0, desired_w - 50, 400,
+            Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
+            text or " ",
+        )
+        ed_h = max(54, min(145, lines_rect.height() + 26))
+        self._editor.setFixedHeight(ed_h)
+        self.resize(desired_w, ed_h + 98)
+
+        if not anchor_rect.isNull():
+            x = (anchor_rect.left() - 6) if align_left else (anchor_rect.center().x() - self.width() // 2)
+            y = (anchor_rect.bottom() + 4) if prefer_below else (anchor_rect.top() - self.height() - 4)
+            screen = QGuiApplication.screenAt(anchor_rect.center()) or QGuiApplication.primaryScreen()
+            if screen:
+                geo = screen.availableGeometry()
+                if prefer_below and y + self.height() > geo.bottom() - 8:
+                    y = anchor_rect.top() - self.height() - 4
+                elif not prefer_below and y < geo.top() + 8:
+                    y = anchor_rect.bottom() + 4
+                x = max(geo.left() + 8, min(geo.right() - self.width() - 8, x))
+                y = max(geo.top() + 8, min(geo.bottom() - self.height() - 8, y))
+            self.move(x, y)
+
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._editor.setFocus()
+
+    def _on_submit(self) -> None:
+        edited = self._editor.toPlainText().strip()
+        self.hide()
+        self.submitted.emit(edited)
+
+    def _on_cancel(self) -> None:
+        self.hide()
+        self.cancelled.emit()

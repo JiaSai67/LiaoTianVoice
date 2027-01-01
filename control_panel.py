@@ -459,6 +459,17 @@ class ControlPanel(QWidget):
         lc.setContentsMargins(16, 12, 16, 12)
         lc.setSpacing(8)
 
+        r0 = QHBoxLayout()
+        r0.addWidget(BodyLabel("辨識後先在預覽窗編輯："))
+        self.sw_edit_before = SwitchButton()
+        self.sw_edit_before.setOnText("開（推薦：改完按 Enter 自動學習並貼回原視窗）")
+        self.sw_edit_before.setOffText("關（直接貼上，改用背景 UIA 觀察）")
+        self.sw_edit_before.setChecked(bool(self.config.get("edit_before_paste", True)))
+        self.sw_edit_before.checkedChanged.connect(self._on_lab_setting_changed)
+        r0.addWidget(self.sw_edit_before)
+        r0.addStretch(1)
+        lc.addLayout(r0)
+
         r1 = QHBoxLayout()
         r1.addWidget(BodyLabel("本地智慧標點修飾："))
         self.sw_punct = SwitchButton()
@@ -579,6 +590,7 @@ class ControlPanel(QWidget):
         self.stack.setCurrentIndex(1)
 
     def _on_lab_setting_changed(self) -> None:
+        self.config.set("edit_before_paste", bool(self.sw_edit_before.isChecked()), autosave=False)
         self.config.set("punct_polish", bool(self.sw_punct.isChecked()), autosave=False)
         self.config.set("auto_learn", bool(self.sw_learn.isChecked()), autosave=False)
         self.config.set("auto_learn_homophone_only", bool(self.sw_homo.isChecked()), autosave=False)

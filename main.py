@@ -24,12 +24,12 @@ from config_manager import ConfigManager
 from control_panel import ControlPanel
 from floating_pill import FloatingPill
 from hotkey_manager import HotkeyManager
-from live_preview import LivePreviewBanner
+from live_preview import LivePreviewBanner, PreviewEditorPopup
 from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -94,6 +94,14 @@ class AppController(QObject):
         self._learn_deadline: float = 0.0
         self._learn_last_seen_input: str = ""
         self._learn_edit_ts: float = 0.0
+        self._learn_saw_nonempty: bool = False
+        self._learn_empty_streak: int = 0
+
+        # 預覽窗編輯確認狀態
+        self._edit_target_hwnd: int = 0
+        self._edit_target_title: str = ""
+        self._edit_original_text: str = ""
+        self._edit_script_badge: str = ""
 
         self._my_pid = os.getpid()
         self._target_hwnd: int = 0
@@ -123,9 +131,14 @@ class AppController(QObject):
         self.pill.set_auto_send(bool(self.config.get("auto_send", False)))
         self._restore_pill_position()
 
-        # 方案 A：浮動即時字幕預覽條（於浮球上方即時顯示繁中預覽）
+        # 方案 A：浮動即時字幕預覽條（於游標／輸入框上方即時顯示繁中預覽）
         self.preview = LivePreviewBanner()
         self.preview.set_enabled(bool(self.config.get("live_preview", True)))
+
+        # 辨識完成後的可編輯預覽確認窗（改錯字按 Enter → 100% 精準自動學習並貼回原視窗）
+        self.preview_editor = PreviewEditorPopup()
+        self.preview_editor.submitted.connect(self._on_preview_editor_submitted)
+        self.preview_editor.cancelled.connect(self._on_preview_editor_cancelled)
 
         # 全螢幕邊緣光芒（黃=未接入、紅=錄音、藍=智慧收尾／擷取、綠閃=完成）
         self.glow = ScreenEdgeGlow()
@@ -513,6 +526,8 @@ class AppController(QObject):
         self._learn_deadline = time.time() + 10.0
         self._learn_last_seen_input = ""
         self._learn_edit_ts = 0.0
+        self._learn_saw_nonempty = False
+        self._learn_empty_streak = 0
         self._dbg(f"👀 開始觀察修正（視窗：{target_title} | 最多 10 秒）")
         self._learn_timer.start()
 
@@ -543,9 +558,14 @@ class AppController(QObject):
             return
         cur = txt.strip()
         if not cur:
-            # 使用者可能已按下 Enter 送出或清空對話框
-            self._stop_auto_learn("輸入框已清空／已送出")
+            # 剛貼上時部分 Electron/VS Code 視窗會短暫回傳空字串，先容忍 3 次避免誤停；
+            # 若曾經讀到過非空文字再變空，才代表使用者已送出或清空
+            self._learn_empty_streak += 1
+            if self._learn_saw_nonempty or self._learn_empty_streak >= 3:
+                self._stop_auto_learn("輸入框已清空／已送出")
             return
+        self._learn_saw_nonempty = True
+        self._learn_empty_streak = 0
 
         # 還沒看到與貼上文本不同的編輯，先記住基準
         if self._learn_pasted in cur:
@@ -744,6 +764,7 @@ class AppController(QObject):
             self.pill.set_state(FloatingPill.STATE_ERROR, "尚未連線通義千問", 1800)
             return
         self._stop_auto_learn("開始新一輪錄音")
+        self.preview_editor.hide()
         self._smart_stop_timer.stop()
         self._wait_timeout_timer.stop()
         self._round_id += 1
@@ -961,6 +982,29 @@ class AppController(QObject):
 
         if force_paste:
             target_hwnd, target_title = self._resolve_paste_target()
+            # 新流程（推薦）：若啟用「辨識後先在預覽窗編輯」，直接留住預覽窗給使用者編輯 → Enter 自動學習並貼回！
+            if source in ("qwen_input", "qwen_user_voice") and self.config.get("edit_before_paste", True):
+                self._edit_target_hwnd = target_hwnd
+                self._edit_target_title = target_title
+                self._edit_original_text = final_text
+                self._edit_script_badge = badge
+                anchor = self._preview_anchor_rect
+                below = self._preview_below
+                align_left = self._preview_align_left
+                if anchor.isNull():
+                    anchor, below, align_left, _lbl = self._resolve_preview_anchor()
+                self._preview_anchor_rect = QRect()
+                self.pill.set_state(FloatingPill.STATE_PROCESSING, "等待確認編輯…")
+                self._dbg(f"✏️ 保持預覽窗供編輯（目標視窗：{target_title}）")
+                self.preview_editor.open_for_edit(
+                    final_text,
+                    anchor,
+                    target_title=target_title,
+                    prefer_below=below,
+                    align_left=align_left,
+                )
+                return
+
             ok, info = win32_bridge.paste_text_to_window(
                 final_text,
                 target_hwnd=target_hwnd,
@@ -981,6 +1025,56 @@ class AppController(QObject):
             win32_bridge.set_clipboard_text(final_text)
             self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已複製", 1800)
             self._flash_glow_done(750)
+
+    def _on_preview_editor_submitted(self, edited_text: str) -> None:
+        orig = self._edit_original_text
+        hwnd = self._edit_target_hwnd
+        title = self._edit_target_title
+        badge = self._edit_script_badge or "已確認"
+        self._edit_original_text = ""
+
+        if not edited_text:
+            self.pill.set_state(FloatingPill.STATE_DONE, "已清空，未貼上", 1200)
+            self._sync_glow_state()
+            return
+
+        # 100% 精準比對：直接拿預覽窗改前 vs 改後做靜默學習！
+        if edited_text != orig and self.config.get("auto_learn", True):
+            self._dbg(f"比對來源 [預覽窗編輯] | 原文：「{orig[:40]}」| 改後：「{edited_text[:40]}」")
+            logs = self.user_dict.record_observation(
+                orig,
+                edited_text,
+                threshold=int(self.config.get("auto_learn_threshold", 2)),
+                homophone_only=bool(self.config.get("auto_learn_homophone_only", True)),
+            )
+            for line in logs:
+                self._dbg("  " + line)
+            self._sync_dict_panel()
+        elif edited_text == orig:
+            self._dbg("預覽窗未做修改，直接貼上。")
+
+        self._ignore_next_clip = edited_text
+        self._last_clip_text = edited_text
+        ok, info = win32_bridge.paste_text_to_window(
+            edited_text,
+            target_hwnd=hwnd,
+            delay_ms=int(self.config.get("paste_delay_ms", 120)),
+            auto_send=bool(self.config.get("auto_send", False)),
+        )
+        if ok:
+            self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已貼上", 1800)
+            self._flash_glow_done(750)
+            _log(f"PASTE OK (editor) -> {title}")
+        else:
+            self.pill.set_state(FloatingPill.STATE_ERROR, info, 2600)
+            self._sync_glow_state()
+            _log(f"PASTE FAIL (editor) -> {info}")
+
+    def _on_preview_editor_cancelled(self) -> None:
+        self._edit_original_text = ""
+        self._dbg("已取消預覽窗貼上。")
+        self.pill.set_state(FloatingPill.STATE_DONE, "已取消貼上", 1100)
+        self._sync_glow_state()
 
     def _toggle_auto_send(self) -> None:
         new_val = not bool(self.config.get("auto_send", False))
@@ -1015,6 +1109,7 @@ class AppController(QObject):
         _log("APP QUIT")
         self._learn_timer.stop()
         self._smart_stop_timer.stop()
+        self.preview_editor.hide()
         self.preview.hide()
         self.glow.hide()
         self.hotkeys.stop()
