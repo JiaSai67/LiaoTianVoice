@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <title>LiaoTian Voice — 通義千問語音直抓</title>
+  <style>
+    body {
+      width: 280px;
+      margin: 0;
+      padding: 14px;
+      font-family: "Segoe UI Variable Display", "Microsoft YaHei UI", sans-serif;
+      background: #1f1f24;
+      color: #f4f4f6;
+      font-size: 13px;
+    }
+    @media (prefers-color-scheme: light) {
+      body { background: #f8f8fb; color: #18181b; }
+      .card { background: #ffffff; border-color: #d8d8e2; }
+      input { background: #ffffff; color: #18181b; border-color: #d0d0db; }
+    }
+    h3 { margin: 0 0 8px 0; font-size: 14px; }
+    .card {
+      background: #2b2b33;
+      border: 1px solid #3f3f4a;
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .status { font-weight: 600; margin-bottom: 4px; }
+    .ok { color: #6ccb5f; }
+    .warn { color: #fce100; }
+    .err { color: #ff99a4; }
+    button {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: none;
+      background: #0067c0;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    button.secondary {
+      background: transparent;
+      color: inherit;
+      border: 1px solid #525260;
+    }
+    details { margin-top: 8px; font-size: 12px; }
+    label { display: block; margin-top: 6px; opacity: 0.85; }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid #454552;
+      background: #1a1a20;
+      color: #f4f4f6;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <h3>LiaoTian Voice v1.6.0（通義千問）</h3>
+  <div class="card">
+    <div id="conn" class="status warn">檢查連線中…</div>
+    <div id="detail" style="opacity:0.85;font-size:12px;">等待本機程式回應</div>
+    <button id="btnGrab">↗ 擷取目前輸入文字並貼上</button>
+    <button id="btnTestMic" class="secondary">◎ 測試定位麥克風 / 確認鍵</button>
+  </div>
+
+  <details class="card">
+    <summary style="cursor:pointer;font-weight:600;">進階：自訂選擇器（改版備用）</summary>
+    <label>輸入框 Selector</label>
+    <input id="selInput" placeholder="留空使用自動偵測" />
+    <label>麥克風按鈕 Selector</label>
+    <input id="selMic" placeholder="留空使用自動偵測" />
+    <label>確認鍵 Selector</label>
+    <input id="selConfirm" placeholder="留空使用自動偵測" />
+    <button id="btnSave" class="secondary">儲存選擇器設定</button>
+  </details>
+
+  <script src="popup.js"></script>
+</body>
+</html>

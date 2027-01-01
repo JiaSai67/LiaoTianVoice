@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Scratch / Temp
+.scratch/
+.tmp/
+*.log
+
+# Local Runtime Config & Secrets
+config.json
+history.json
+.chrome_profile/
+.env
+.env.*
+*.key
