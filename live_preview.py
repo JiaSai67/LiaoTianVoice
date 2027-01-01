@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QGuiApplication, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -444,9 +444,21 @@ class PreviewEditorPopup(QWidget):
         self._layout_children()
         self.show()
         self.raise_()
-        self.activateWindow()
-        self._editor.setFocus()
+        self._force_focus_editor()
+        # 補一次 30ms 後焦點確認，防止 Windows Foreground Lock 或 Electron 搶回鍵盤焦點
+        QTimer.singleShot(30, self._force_focus_editor)
         self.update()
+
+    def _force_focus_editor(self) -> None:
+        if not self.isVisible():
+            return
+        try:
+            win32_bridge.focus_window(int(self.winId()))
+        except Exception:
+            pass
+        self.raise_()
+        self.activateWindow()
+        self._editor.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _on_submit(self) -> None:
         edited = self._editor.toPlainText().strip()

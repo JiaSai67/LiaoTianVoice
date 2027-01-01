@@ -29,7 +29,7 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.3"
+VERSION = "1.7.4"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
