@@ -29,7 +29,7 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.4"
+VERSION = "1.7.5"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -1031,7 +1031,7 @@ class AppController(QObject):
             )
             if ok:
                 self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已貼上", 1800)
-                self._flash_glow_done(750)
+                self._sync_glow_state()
                 _log(f"PASTE OK -> {target_title}")
                 if not bool(self.config.get("auto_send", False)):
                     self._arm_auto_learn(target_hwnd, target_title, final_text)
@@ -1042,7 +1042,7 @@ class AppController(QObject):
         else:
             win32_bridge.set_clipboard_text(final_text)
             self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已複製", 1800)
-            self._flash_glow_done(750)
+            self._sync_glow_state()
 
     def _hide_preview_if_idle(self) -> None:
         if not self._voice_active and not self._waiting_result and not self._smart_stop_timer.isActive():
@@ -1086,7 +1086,7 @@ class AppController(QObject):
         )
         if ok:
             self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已貼上", 1800)
-            self._flash_glow_done(750)
+            self._sync_glow_state()
             _log(f"PASTE OK (editor) -> {title}")
         else:
             self.pill.set_state(FloatingPill.STATE_ERROR, info, 2600)
