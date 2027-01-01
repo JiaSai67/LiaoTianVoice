@@ -28,7 +28,7 @@ from live_preview import LivePreviewBanner
 from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")

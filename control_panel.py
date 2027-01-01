@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
@@ -238,9 +238,10 @@ class ControlPanel(QWidget):
         self.extension_dir = extension_dir
 
         self.setWindowTitle(f"LiaoTian Voice v{version} — 通義千問語音橋接")
-        self.resize(620, 560)
-        self.setMinimumSize(560, 510)
+        self.resize(590, 470)
+        self.setMinimumSize(530, 420)
         self.setFont(theme_utils.make_font(10))
+        self._manual_wizard = False
 
         self._build_ui()
         self._apply_adaptive_chrome()
@@ -258,12 +259,13 @@ class ControlPanel(QWidget):
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(12)
 
-        # 標題列
+        # 標題列（浮球開關僅在主設定頁顯示，教學頁保持純粹）
         header = QHBoxLayout()
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title_box.addWidget(TitleLabel(f"LiaoTian Voice  v{self.version}"))
-        title_box.addWidget(CaptionLabel("通義千問 (chat.qwen.ai) · 即時字幕預覽 · 智慧收尾防吞字"))
+        self.lbl_subtitle = CaptionLabel("正在檢測 Chrome 擴充環境…")
+        title_box.addWidget(self.lbl_subtitle)
         header.addLayout(title_box, 1)
 
         self.pill_switch = SwitchButton("浮球")
@@ -271,11 +273,75 @@ class ControlPanel(QWidget):
         self.pill_switch.setOffText("浮球隱藏")
         self.pill_switch.setChecked(True)
         self.pill_switch.checkedChanged.connect(self.toggle_pill_requested.emit)
+        self.pill_switch.setVisible(False)
         header.addWidget(self.pill_switch)
         layout.addLayout(header)
 
-        # 卡片 1：快捷鍵與視覺顯示
-        cfg_card = CardWidget(self)
+        # 雙頁切換：0 = 擴充環境建置教學（隱藏快捷鍵與開啟千問），1 = 主功能與設定頁
+        self.stack = QStackedWidget(self)
+        layout.addWidget(self.stack, 1)
+
+        # ── Page 0：純粹的環境建置教學精靈 ───────────────────────────
+        wizard_page = QWidget(self)
+        wl = QVBoxLayout(wizard_page)
+        wl.setContentsMargins(0, 0, 0, 0)
+        wl.setSpacing(12)
+
+        wiz_card = CardWidget(wizard_page)
+        wc = QVBoxLayout(wiz_card)
+        wc.setContentsMargins(20, 18, 20, 18)
+        wc.setSpacing(10)
+
+        self.lbl_wiz_title = StrongBodyLabel("步驟引導：先完成 Chrome 擴充環境建置")
+        self.lbl_wiz_title.setFont(theme_utils.make_font(11, bold=True))
+        self.lbl_wiz_badge = BodyLabel("● 尚未偵測到 Chrome 擴充功能")
+        self.lbl_wiz_badge.setFont(theme_utils.make_font(10, bold=True))
+        wc.addWidget(self.lbl_wiz_title)
+        wc.addWidget(self.lbl_wiz_badge)
+
+        self.wiz_step_labels: list[BodyLabel] = []
+        for _ in range(4):
+            sl = BodyLabel("")
+            sl.setWordWrap(True)
+            self.wiz_step_labels.append(sl)
+            wc.addWidget(sl)
+
+        wc.addSpacing(4)
+        self.lbl_wiz_path = CaptionLabel(f"擴充資料夾：{self.extension_dir}")
+        self.lbl_wiz_path.setWordWrap(True)
+        wc.addWidget(self.lbl_wiz_path)
+
+        wiz_btn_row = QHBoxLayout()
+        wiz_btn_row.setSpacing(8)
+        self.btn_copy_ext_url = PrimaryPushButton("複製擴充頁網址")
+        self.btn_copy_ext_dir_wiz = PushButton("複製資料夾路徑")
+        self.btn_open_ext_dir_wiz = PushButton("開啟資料夾")
+        self.btn_back_main = PushButton("返回主畫面")
+        self.btn_back_main.setVisible(False)
+        self.btn_copy_ext_url.clicked.connect(self.copy_extensions_url_clicked.emit)
+        self.btn_copy_ext_dir_wiz.clicked.connect(self.copy_extension_dir_clicked.emit)
+        self.btn_open_ext_dir_wiz.clicked.connect(self.open_extension_dir_clicked.emit)
+        self.btn_back_main.clicked.connect(self._close_manual_wizard)
+        wiz_btn_row.addWidget(self.btn_copy_ext_url)
+        wiz_btn_row.addWidget(self.btn_copy_ext_dir_wiz)
+        wiz_btn_row.addWidget(self.btn_open_ext_dir_wiz)
+        wiz_btn_row.addStretch(1)
+        wiz_btn_row.addWidget(self.btn_back_main)
+        wc.addLayout(wiz_btn_row)
+
+        self.lbl_wiz_wait = CaptionLabel("● 正在自動偵測 Chrome 擴充狀態，完成後將自動進入設定畫面…")
+        wc.addWidget(self.lbl_wiz_wait)
+        wl.addWidget(wiz_card)
+        wl.addStretch(1)
+        self.stack.addWidget(wizard_page)
+
+        # ── Page 1：環境就緒後的主功能與設定頁 ────────────────────────
+        main_page = QWidget(self)
+        ml = QVBoxLayout(main_page)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(12)
+
+        cfg_card = CardWidget(main_page)
         cc = QVBoxLayout(cfg_card)
         cc.setContentsMargins(18, 14, 18, 14)
         cc.setSpacing(10)
@@ -315,82 +381,58 @@ class ControlPanel(QWidget):
         cc.addLayout(glow_row)
 
         smart_note = CaptionLabel(
-            "智慧自動收尾已啟用：按結束鍵時會依千問即時吐字動態等待（停止後 250～950 ms），不再需要手動調整延遲。"
+            "智慧自動收尾已啟用：按結束鍵時會依千問即時吐字動態等待（250～950 ms）；短按誤觸或無語音會自動安靜取消。"
         )
         smart_note.setWordWrap(True)
         cc.addWidget(smart_note)
-        layout.addWidget(cfg_card)
+        ml.addWidget(cfg_card)
 
-        # 卡片 2：智慧檢測與逐步引導精靈
-        status_card = CardWidget(self)
+        status_card = CardWidget(main_page)
         sc = QVBoxLayout(status_card)
         sc.setContentsMargins(18, 14, 18, 14)
         sc.setSpacing(8)
-        head_row = QHBoxLayout()
-        head_row.addWidget(StrongBodyLabel("連線狀態與智慧安裝精靈"))
-        head_row.addStretch(1)
-        self.btn_toggle_guide = PushButton("顯示完整教學")
-        self.btn_toggle_guide.clicked.connect(self._toggle_manual_guide)
-        head_row.addWidget(self.btn_toggle_guide)
-        sc.addLayout(head_row)
+        sc.addWidget(StrongBodyLabel("通義千問語音狀態"))
 
-        self.lbl_conn = BodyLabel("● 等待檢測 Chrome 擴充狀態…")
+        self.lbl_conn = BodyLabel("● 等待連線…")
         self.lbl_conn.setFont(theme_utils.make_font(10, bold=True))
         self.lbl_target = CaptionLabel("目標貼上對話框：尚未鎖定")
         sc.addWidget(self.lbl_conn)
         sc.addWidget(self.lbl_target)
 
-        # 5 步驟即時檢測清單（✅ 已完成 / 👉 目前步驟 / ○ 待完成）
-        self.step_labels: list[CaptionLabel] = []
-        self._step_box = QVBoxLayout()
-        self._step_box.setSpacing(4)
-        for _ in range(5):
-            lbl = CaptionLabel("")
-            lbl.setWordWrap(True)
-            self.step_labels.append(lbl)
-            self._step_box.addWidget(lbl)
-        sc.addLayout(self._step_box)
-
-        self.lbl_guide_action = BodyLabel("")
-        self.lbl_guide_action.setWordWrap(True)
-        self.lbl_guide_action.setFont(theme_utils.make_font(9, bold=True))
-        sc.addWidget(self.lbl_guide_action)
-
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self.btn_open_qwen = PrimaryPushButton("開啟千問")
-        self.btn_copy_ext_url = PushButton("複製擴充頁網址")
         self.btn_copy_ext_dir = PushButton("複製資料夾路徑")
         self.btn_open_ext_dir = PushButton("開啟資料夾")
+        self.btn_show_wizard = PushButton("查看安裝教學")
         self.btn_open_qwen.clicked.connect(self.open_qwen_clicked.emit)
-        self.btn_copy_ext_url.clicked.connect(self.copy_extensions_url_clicked.emit)
         self.btn_copy_ext_dir.clicked.connect(self.copy_extension_dir_clicked.emit)
         self.btn_open_ext_dir.clicked.connect(self.open_extension_dir_clicked.emit)
+        self.btn_show_wizard.clicked.connect(self._open_manual_wizard)
         btn_row.addWidget(self.btn_open_qwen)
-        btn_row.addWidget(self.btn_copy_ext_url)
         btn_row.addWidget(self.btn_copy_ext_dir)
         btn_row.addWidget(self.btn_open_ext_dir)
         btn_row.addStretch(1)
+        btn_row.addWidget(self.btn_show_wizard)
         sc.addLayout(btn_row)
 
-        self.manual_guide = CaptionLabel(
-            "首次安裝只需一次（沿用預設 Chrome 的登入與麥克風權限）：\n"
-            "1. 點「複製擴充頁網址」，貼到 Chrome 網址列前往 chrome://extensions\n"
-            "2. 打開右上角「開發人員模式」→ 點「載入未封裝項目」\n"
-            f"3. 點「複製資料夾路徑」並貼上：{self.extension_dir}\n"
-            "4. 點「開啟千問」，登入帳號後按 F5 重新整理（若更新版本，請在擴充頁按 ↻ 重新載入再回千問按 F5）"
-        )
-        self.manual_guide.setWordWrap(True)
-        self.manual_guide.setVisible(False)
-        self._force_show_guide = False
-        sc.addWidget(self.manual_guide)
+        ml.addWidget(status_card)
+        ml.addStretch(1)
+        self.stack.addWidget(main_page)
 
-        layout.addWidget(status_card, 1)
+        self.stack.setCurrentIndex(0)
 
-    def _toggle_manual_guide(self) -> None:
-        self._force_show_guide = not self._force_show_guide
-        self.manual_guide.setVisible(self._force_show_guide)
-        self.btn_toggle_guide.setText("隱藏完整教學" if self._force_show_guide else "顯示完整教學")
+    def _open_manual_wizard(self) -> None:
+        self._manual_wizard = True
+        self.btn_back_main.setVisible(True)
+        self.pill_switch.setVisible(False)
+        self.stack.setCurrentIndex(0)
+
+    def _close_manual_wizard(self) -> None:
+        self._manual_wizard = False
+        self.btn_back_main.setVisible(False)
+        self.pill_switch.setVisible(True)
+        self.stack.setCurrentIndex(1)
 
     def _on_hotkey_recorded(self, spec: str) -> None:
         self.btn_hotkey.set_hotkey(spec)
@@ -406,80 +448,81 @@ class ControlPanel(QWidget):
         ext_ver = str(status.get("version") or "").strip()
         ver_ok = ext_alive and (ext_ver == EXPECTED_EXT_VERSION)
         logged_in = status.get("logged_in")
-        login_ok = content_ready and (logged_in is True)
         rec_ui = bool(status.get("recording_ui", False))
         last_err = str(status.get("last_error") or "").strip()
 
-        # 動態決定目前需要使用者完成的步驟
+        ext_env_ready = ext_alive and ver_ok
+
+        # ── 更新 Page 0 教學文字（依「未安裝」或「版本過舊需更新」顯示對應步驟）──
         if not ext_alive:
-            next_step = 0
-            self.lbl_conn.setText("● 尚未偵測到 Chrome 擴充功能")
-            self.lbl_conn.setStyleSheet(f"color: {p['error']};")
-            action_hint = "👉 下一步：點「複製擴充頁網址」貼到 Chrome → 開啟「開發人員模式」→ 點「載入未封裝項目」並貼上「複製資料夾路徑」。"
-            action_color = p["warning"]
+            self.lbl_wiz_title.setText("環境建置教學：安裝 Chrome 擴充功能")
+            self.lbl_wiz_badge.setText("● 尚未偵測到 Chrome 擴充功能（完成後將自動進入主畫面）")
+            self.lbl_wiz_badge.setStyleSheet(f"color: {p['error']};")
+            wiz_steps = [
+                "1. 點下方「複製擴充頁網址」，貼到 Chrome 網址列前往 chrome://extensions",
+                "2. 開啟右上角「開發人員模式」",
+                "3. 點左上角「載入未封裝項目」，貼上「複製資料夾路徑」取得的資料夾",
+                "4. 確認卡片已開啟（顯示為藍燈），本視窗就會自動進入設定頁！",
+            ]
+            self.lbl_wiz_wait.setText("● 正在等待 Chrome 擴充連線…（沿用你原本的預設 Chrome，不需另開瀏覽器）")
         elif not ver_ok:
-            next_step = 1
-            self.lbl_conn.setText(f"● 偵測到舊版擴充 (v{ext_ver or '未知'})，需要更新至 v{EXPECTED_EXT_VERSION}")
-            self.lbl_conn.setStyleSheet(f"color: {p['warning']};")
-            action_hint = "👉 下一步：開啟 chrome://extensions → 在 LiaoTian Voice 按「重新載入 (↻)」，再回千問分頁按 F5。"
-            action_color = p["warning"]
-        elif not tab_open:
-            next_step = 2
-            self.lbl_conn.setText("● 擴充已就緒！尚未開啟通義千問分頁")
-            self.lbl_conn.setStyleSheet(f"color: {p['accent']};")
-            action_hint = "👉 下一步：點擊「開啟千問」按鈕，程式會在背景開啟 chat.qwen.ai。"
-            action_color = p["accent"]
-        elif not content_ready:
-            next_step = 3
-            self.lbl_conn.setText("● 已偵測到千問分頁，但腳本尚未掛載")
-            self.lbl_conn.setStyleSheet(f"color: {p['warning']};")
-            action_hint = "👉 下一步：切到 Chrome 的通義千問分頁，按一次 F5 重新整理即可！"
-            action_color = p["warning"]
-        elif logged_in is False:
-            next_step = 4
-            self.lbl_conn.setText("● 通義千問尚未登入帳號")
-            self.lbl_conn.setStyleSheet(f"color: {p['warning']};")
-            action_hint = "👉 下一步：請在 Chrome 的 chat.qwen.ai 完成登入（登入後輸入框才會顯示麥克風按鈕）。"
-            action_color = p["warning"]
-        elif last_err:
-            next_step = 5
-            self.lbl_conn.setText(f"● 通義千問啟動異常：{last_err}")
-            self.lbl_conn.setStyleSheet(f"color: {p['error']};")
-            action_hint = "👉 建議：確認千問頁面沒有殘留文字或彈窗，或按一次 F5 重新整理。"
-            action_color = p["error"]
+            self.lbl_wiz_title.setText("環境建置教學：更新 Chrome 擴充功能")
+            self.lbl_wiz_badge.setText(f"● 偵測到舊版擴充 (v{ext_ver or '未知'})，需更新至 v{EXPECTED_EXT_VERSION}")
+            self.lbl_wiz_badge.setStyleSheet(f"color: {p['warning']};")
+            wiz_steps = [
+                "1. 點下方「複製擴充頁網址」，貼到 Chrome 網址列前往 chrome://extensions",
+                "2. 找到「LiaoTian Voice — 通義千問」卡片",
+                "3. 點卡片右下角的「重新載入 (↻)」圖示更新至最新版本",
+                f"4. 偵測到 v{EXPECTED_EXT_VERSION} 後，本視窗會自動進入主畫面！",
+            ]
+            self.lbl_wiz_wait.setText("● 等待擴充版本更新完成…（若已有開啟千問分頁，更新後建議按 F5）")
         else:
-            next_step = 5
+            self.lbl_wiz_title.setText("Chrome 擴充功能安裝教學（參考）")
+            self.lbl_wiz_badge.setText(f"● 擴充環境已就緒（v{ext_ver}）")
+            self.lbl_wiz_badge.setStyleSheet(f"color: {p['success']};")
+            wiz_steps = [
+                "1. 擴充頁網址：chrome://extensions（右上角需開啟「開發人員模式」）",
+                "2. 載入未封裝項目：指向本專案的 chrome_extension 資料夾",
+                "3. 日後若擴充版本有更新，在擴充卡片按「重新載入 (↻)」即可",
+                "4. 回到 chat.qwen.ai 按 F5 重新整理即可恢復連線",
+            ]
+            self.lbl_wiz_wait.setText("✅ 環境已就緒，可點右側「返回主畫面」。")
+
+        for lbl, txt in zip(self.wiz_step_labels, wiz_steps):
+            lbl.setText(txt)
+
+        # ── 嚴格隔離：擴充環境未完善（或使用者手動開啟教學）時只顯示教學頁，隱藏快捷鍵與開啟千問 ──
+        show_wizard = (not ext_env_ready) or self._manual_wizard
+        if show_wizard:
+            self.stack.setCurrentIndex(0)
+            self.pill_switch.setVisible(False)
+            self.btn_back_main.setVisible(ext_env_ready and self._manual_wizard)
+            self.lbl_subtitle.setText("環境建置引導 · 請先完成 Chrome 擴充設定")
+        else:
+            self.stack.setCurrentIndex(1)
+            self.pill_switch.setVisible(True)
+            self.lbl_subtitle.setText("通義千問 (chat.qwen.ai) · 即時字幕預覽 · 智慧收尾防吞字")
+
+        # ── 更新 Page 1 通義千問狀態 ──
+        if not tab_open:
+            self.lbl_conn.setText("● 擴充已就緒，請點「開啟千問」啟動 chat.qwen.ai")
+            self.lbl_conn.setStyleSheet(f"color: {p['accent']};")
+        elif not content_ready:
+            self.lbl_conn.setText("● 已偵測到千問分頁，請在該分頁按 F5 重新整理")
+            self.lbl_conn.setStyleSheet(f"color: {p['warning']};")
+        elif logged_in is False:
+            self.lbl_conn.setText("● 請先在 Chrome 的通義千問頁面登入帳號")
+            self.lbl_conn.setStyleSheet(f"color: {p['warning']};")
+        elif last_err:
+            self.lbl_conn.setText(f"● 通義千問異常：{last_err}")
+            self.lbl_conn.setStyleSheet(f"color: {p['error']};")
+        elif logged_in is True:
             rec_tag = " · 錄音中" if rec_ui else ""
-            self.lbl_conn.setText(f"● 所有檢查皆通過 · 通義千問已就緒（v{ext_ver}{rec_tag}）")
+            self.lbl_conn.setText(f"● 通義千問已就緒（v{ext_ver}{rec_tag}）")
             self.lbl_conn.setStyleSheet(f"color: {p['success']};")
-            action_hint = f"✅ 可以直接使用！按下 {self.config.get('hotkey', 'CapsLock')} 開始說話，再按一次智慧收尾並貼上。"
-            action_color = p["success"]
-
-        steps = [
-            (ext_alive, "安裝 Chrome 擴充功能（載入未封裝項目）"),
-            (ver_ok, f"擴充版本為最新（v{EXPECTED_EXT_VERSION}，舊版需在擴充頁按 ↻ 更新）"),
-            (tab_open, "開啟通義千問分頁（chat.qwen.ai）"),
-            (content_ready, "千問頁面腳本已掛載（若未掛載請按 F5 重新整理）"),
-            (login_ok, "已登入通義千問帳號（顯示語音輸入麥克風鍵）"),
-        ]
-        for i, (done, text) in enumerate(steps):
-            lbl = self.step_labels[i]
-            if done:
-                lbl.setText(f"✅  {i + 1}. {text}")
-                lbl.setStyleSheet(f"color: {p['success']};")
-            elif i == next_step:
-                lbl.setText(f"👉  {i + 1}. {text}（目前需要這一步）")
-                lbl.setStyleSheet(f"color: {p['warning']}; font-weight: 600;")
-            else:
-                lbl.setText(f"○   {i + 1}. {text}")
-                lbl.setStyleSheet(f"color: {p['text_muted']};")
-
-        self.lbl_guide_action.setText(action_hint)
-        self.lbl_guide_action.setStyleSheet(f"color: {action_color};")
-
-        # 只有未完成步驟 1 或 2 時自動顯示教學提示，全部就緒後保持清爽（也可手動點按鈕展開）
-        if not self._force_show_guide:
-            self.manual_guide.setVisible(not ext_alive or (ext_alive and not ver_ok))
+        else:
+            self.lbl_conn.setText(f"● 已連線通義千問（v{ext_ver}）")
+            self.lbl_conn.setStyleSheet(f"color: {p['accent']};")
 
         tgt = target_title.strip() if target_title else "尚未鎖定（點擊目標對話框後自動記住）"
         self.lbl_target.setText(f"目標貼上對話框：{tgt}")
