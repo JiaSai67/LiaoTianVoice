@@ -29,7 +29,7 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.2"
+VERSION = "1.7.3"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -917,9 +917,16 @@ class AppController(QObject):
         self._hold_active = False
         self._waiting_result = False
         self._last_interim_text = ""
-        self._preview_anchor_rect = QRect()
-        self.preview.clear_and_hide()
         _log(f"RESULT round={res_round} src={source} text={raw_text[:80]}")
+        will_edit = (
+            source in ("qwen_input", "qwen_user_voice")
+            and bool(self.config.get("auto_paste", True))
+            and bool(self.config.get("edit_before_paste", True))
+        )
+        # 若接著要進原地編輯模式，先保留預覽視窗墊底，等編輯窗繪製上層後才無縫收起（零閃爍！）
+        if not will_edit:
+            self._preview_anchor_rect = QRect()
+            self.preview.clear_and_hide()
         self._process_incoming_text(
             raw_text=raw_text,
             source=source,
@@ -998,16 +1005,22 @@ class AppController(QObject):
                 align_left = self._preview_align_left
                 if anchor.isNull():
                     anchor, below, align_left, _lbl = self._resolve_preview_anchor()
+                exact_pos = self.preview.pos() if self.preview.isVisible() else None
+                match_card_w = (self.preview.width() - self.preview.PAD * 2) if self.preview.isVisible() else 0
                 self._preview_anchor_rect = QRect()
                 self.pill.set_state(FloatingPill.STATE_PROCESSING, "等待確認編輯…")
-                self._dbg(f"✏️ 保持預覽窗供編輯（目標視窗：{target_title}）")
+                self._dbg(f"✏️ 原地無縫切換為編輯模式（目標視窗：{target_title}）")
                 self.preview_editor.open_for_edit(
                     final_text,
                     anchor,
                     target_title=target_title,
                     prefer_below=below,
                     align_left=align_left,
+                    exact_pos=exact_pos,
+                    min_card_w=match_card_w,
                 )
+                # 延遲 35ms 待編輯框已完成第一幀繪製後才隱藏底層預覽框，徹底消除閃爍空白幀
+                QTimer.singleShot(35, self._hide_preview_if_idle)
                 return
 
             ok, info = win32_bridge.paste_text_to_window(
@@ -1031,7 +1044,12 @@ class AppController(QObject):
             self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已複製", 1800)
             self._flash_glow_done(750)
 
+    def _hide_preview_if_idle(self) -> None:
+        if not self._voice_active and not self._waiting_result and not self._smart_stop_timer.isActive():
+            self.preview.clear_and_hide()
+
     def _on_preview_editor_submitted(self, edited_text: str) -> None:
+        self.preview.clear_and_hide()
         orig = self._edit_original_text
         hwnd = self._edit_target_hwnd
         title = self._edit_target_title
@@ -1076,6 +1094,7 @@ class AppController(QObject):
             _log(f"PASTE FAIL (editor) -> {info}")
 
     def _on_preview_editor_cancelled(self) -> None:
+        self.preview.clear_and_hide()
         self._edit_original_text = ""
         self._dbg("已取消預覽窗貼上。")
         self.pill.set_state(FloatingPill.STATE_DONE, "已取消貼上", 1100)

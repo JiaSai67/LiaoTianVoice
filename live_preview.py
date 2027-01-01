@@ -275,6 +275,8 @@ class PreviewEditorPopup(QWidget):
         self._card_w = self.MIN_W
         self._card_h = 56
         self._anchor_rect = QRect()
+        self._exact_pos: QPoint | None = None
+        self._min_card_w_override: int = 0
         self._prefer_below = True
         self._align_left = True
 
@@ -361,6 +363,7 @@ class PreviewEditorPopup(QWidget):
         single_w = max(
             fm.horizontalAdvance(text) + 36,
             fm_tag.horizontalAdvance(self._lbl_tag.text()) + 76,
+            self._min_card_w_override,
         )
         card_w = int(max(self.MIN_W, min(self.MAX_W, single_w)))
         text_rect = fm.boundingRect(
@@ -381,6 +384,16 @@ class PreviewEditorPopup(QWidget):
         self._btn_ok.setGeometry(cx + card_w - 40, cy + 5, 16, 18)
         self._btn_cancel.setGeometry(cx + card_w - 22, cy + 4, 16, 18)
         self._editor.setGeometry(cx + 13, cy + 25, card_w - 26, card_h - 32)
+
+        if self._exact_pos is not None:
+            x, y = self._exact_pos.x(), self._exact_pos.y()
+            screen = QGuiApplication.screenAt(QPoint(x + 20, y + 20)) or QGuiApplication.primaryScreen()
+            if screen:
+                geo = screen.availableGeometry()
+                x = max(geo.left() + 8, min(geo.right() - total_w - 8, x))
+                y = max(geo.top() + 4, min(geo.bottom() - total_h - 4, y))
+            self.move(x, y)
+            return
 
         if not self._anchor_rect.isNull():
             if self._align_left:
@@ -411,10 +424,14 @@ class PreviewEditorPopup(QWidget):
         target_title: str = "",
         prefer_below: bool = True,
         align_left: bool = True,
+        exact_pos: QPoint | None = None,
+        min_card_w: int = 0,
     ) -> None:
         self._apply_theme()
         self._original_text = text
         self._anchor_rect = QRect(anchor_rect)
+        self._exact_pos = QPoint(exact_pos) if exact_pos is not None else None
+        self._min_card_w_override = int(min_card_w or 0)
         self._prefer_below = bool(prefer_below)
         self._align_left = bool(align_left)
         self._editor.blockSignals(True)
