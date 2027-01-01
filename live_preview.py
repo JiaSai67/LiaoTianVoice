@@ -297,7 +297,7 @@ class PreviewEditorPopup(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self._lbl_hint = QLabel("Enter 貼上並學習 · Shift+Enter 換行 · Esc 取消")
+        self._lbl_hint = QLabel("Enter 貼上 · Shift+Enter 換行 · Esc 取消")
         self._lbl_hint.setFont(theme_utils.make_font(8))
         self._btn_cancel = QPushButton("取消")
         self._btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -331,8 +331,10 @@ class PreviewEditorPopup(QWidget):
             f"border: 1px solid {p['border']}; border-radius: 6px; padding: 5px 12px; }}"
             f"QPushButton:hover {{ border-color: {p['error']}; color: {p['error']}; }}"
         )
+        accent_c = QColor(p["accent"])
+        ok_fg = "#111111" if (0.299 * accent_c.red() + 0.587 * accent_c.green() + 0.114 * accent_c.blue()) > 155 else "#FFFFFF"
         self._btn_ok.setStyleSheet(
-            f"QPushButton {{ background-color: {p['accent']}; color: #111111; font-weight: 600; "
+            f"QPushButton {{ background-color: {p['accent']}; color: {ok_fg}; font-weight: 600; "
             f"border: none; border-radius: 6px; padding: 5px 14px; }}"
         )
 
@@ -359,7 +361,9 @@ class PreviewEditorPopup(QWidget):
 
         # 依文字長度動態調整寬高
         fm = QFontMetrics(theme_utils.make_font(10))
-        desired_w = max(390, min(540, fm.horizontalAdvance(text) + 70))
+        min_hdr_w = 430
+        desired_w = max(min_hdr_w, min(560, fm.horizontalAdvance(text) + 70))
+        self._editor.setMinimumWidth(desired_w - 40)
         lines_rect = fm.boundingRect(
             0, 0, desired_w - 50, 400,
             Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft,
