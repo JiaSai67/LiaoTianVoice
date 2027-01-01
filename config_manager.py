@@ -39,6 +39,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_send": False,
     "paste_delay_ms": 120,
     "live_preview": True,
+    "punct_polish": True,
+    "auto_learn": True,
+    "auto_learn_homophone_only": True,
+    "auto_learn_threshold": 2,
     "opencc_mode": "s2twp",  # "none", "s2t", "s2twp"
     "clipboard_watch": False,
     "clipboard_auto_paste": True,

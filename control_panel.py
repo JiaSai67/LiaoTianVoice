@@ -4,13 +4,24 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QPlainTextEdit,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 from qfluentwidgets import (
     BodyLabel,
     CaptionLabel,
     CardWidget,
+    ComboBox,
     InfoBar,
     InfoBarPosition,
+    LineEdit,
     PrimaryPushButton,
     PushButton,
     StrongBodyLabel,
@@ -228,6 +239,10 @@ class ControlPanel(QWidget):
     toggle_pill_requested = Signal(bool)
     toggle_preview_requested = Signal(bool)
     toggle_glow_requested = Signal(bool)
+    lab_settings_changed = Signal()
+    add_dict_rule_requested = Signal(str, str)
+    remove_dict_rule_requested = Signal(str)
+    clear_candidates_requested = Signal()
     settings_changed = Signal()
     hotkey_recording_changed = Signal(bool)
 
@@ -404,14 +419,17 @@ class ControlPanel(QWidget):
         self.btn_open_qwen = PrimaryPushButton("開啟千問")
         self.btn_copy_ext_dir = PushButton("複製資料夾路徑")
         self.btn_open_ext_dir = PushButton("開啟資料夾")
+        self.btn_open_lab = PushButton("實驗功能與除錯")
         self.btn_show_wizard = PushButton("查看安裝教學")
         self.btn_open_qwen.clicked.connect(self.open_qwen_clicked.emit)
         self.btn_copy_ext_dir.clicked.connect(self.copy_extension_dir_clicked.emit)
         self.btn_open_ext_dir.clicked.connect(self.open_extension_dir_clicked.emit)
+        self.btn_open_lab.clicked.connect(self._open_lab_page)
         self.btn_show_wizard.clicked.connect(self._open_manual_wizard)
         btn_row.addWidget(self.btn_open_qwen)
         btn_row.addWidget(self.btn_copy_ext_dir)
         btn_row.addWidget(self.btn_open_ext_dir)
+        btn_row.addWidget(self.btn_open_lab)
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_show_wizard)
         sc.addLayout(btn_row)
@@ -420,10 +438,199 @@ class ControlPanel(QWidget):
         ml.addStretch(1)
         self.stack.addWidget(main_page)
 
+        # ── Page 2：實驗性功能與除錯監控面板 ─────────────────────────
+        self._manual_lab = False
+        lab_page = QWidget(self)
+        ll = QVBoxLayout(lab_page)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(10)
+
+        lab_top = QHBoxLayout()
+        lab_top.addWidget(StrongBodyLabel("實驗性功能與除錯監控"))
+        lab_top.addStretch(1)
+        self.btn_lab_back = PushButton("返回主畫面")
+        self.btn_lab_back.clicked.connect(self._close_lab_page)
+        lab_top.addWidget(self.btn_lab_back)
+        ll.addLayout(lab_top)
+
+        # 設定區
+        lab_cfg = CardWidget(lab_page)
+        lc = QVBoxLayout(lab_cfg)
+        lc.setContentsMargins(16, 12, 16, 12)
+        lc.setSpacing(8)
+
+        r1 = QHBoxLayout()
+        r1.addWidget(BodyLabel("本地智慧標點修飾："))
+        self.sw_punct = SwitchButton()
+        self.sw_punct.setOnText("開（自動修正停頓句號與重複標點）")
+        self.sw_punct.setOffText("關")
+        self.sw_punct.setChecked(bool(self.config.get("punct_polish", True)))
+        self.sw_punct.checkedChanged.connect(self._on_lab_setting_changed)
+        r1.addWidget(self.sw_punct)
+        r1.addStretch(1)
+        lc.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        r2.addWidget(BodyLabel("全自動靜默學習詞庫："))
+        self.sw_learn = SwitchButton()
+        self.sw_learn.setOnText("開（貼上後觀察你改過的錯字自動記憶）")
+        self.sw_learn.setOffText("關")
+        self.sw_learn.setChecked(bool(self.config.get("auto_learn", True)))
+        self.sw_learn.checkedChanged.connect(self._on_lab_setting_changed)
+        r2.addWidget(self.sw_learn)
+        r2.addStretch(1)
+        lc.addLayout(r2)
+
+        r3 = QHBoxLayout()
+        r3.addWidget(BodyLabel("僅學同音／近音詞："))
+        self.sw_homo = SwitchButton()
+        self.sw_homo.setOnText("開（防止把改寫句子誤學進詞庫）")
+        self.sw_homo.setOffText("關")
+        self.sw_homo.setChecked(bool(self.config.get("auto_learn_homophone_only", True)))
+        self.sw_homo.checkedChanged.connect(self._on_lab_setting_changed)
+        r3.addWidget(self.sw_homo)
+        r3.addSpacing(14)
+        r3.addWidget(BodyLabel("確認門檻："))
+        self.combo_threshold = ComboBox()
+        for label, val in (("1 次（立即學會）", 1), ("2 次（推薦）", 2), ("3 次（嚴謹）", 3)):
+            self.combo_threshold.addItem(label, userData=val)
+        cur_th = int(self.config.get("auto_learn_threshold", 2))
+        self.combo_threshold.setCurrentIndex(max(0, min(2, cur_th - 1)))
+        self.combo_threshold.currentIndexChanged.connect(self._on_lab_setting_changed)
+        r3.addWidget(self.combo_threshold)
+        r3.addStretch(1)
+        lc.addLayout(r3)
+        ll.addWidget(lab_cfg)
+
+        # 個人詞庫區
+        dict_card = CardWidget(lab_page)
+        dc = QVBoxLayout(dict_card)
+        dc.setContentsMargins(16, 12, 16, 12)
+        dc.setSpacing(6)
+        add_row = QHBoxLayout()
+        self.in_wrong = LineEdit()
+        self.in_wrong.setPlaceholderText("錯詞（例如：天賦數）")
+        self.in_right = LineEdit()
+        self.in_right.setPlaceholderText("正確詞（例如：天賦樹）")
+        self.btn_add_rule = PrimaryPushButton("新增規則")
+        self.btn_add_rule.clicked.connect(self._on_add_rule_clicked)
+        self.btn_clear_cands = PushButton("清空觀察候選")
+        self.btn_clear_cands.clicked.connect(self.clear_candidates_requested.emit)
+        add_row.addWidget(self.in_wrong, 1)
+        add_row.addWidget(BodyLabel("→"))
+        add_row.addWidget(self.in_right, 1)
+        add_row.addWidget(self.btn_add_rule)
+        add_row.addWidget(self.btn_clear_cands)
+        dc.addLayout(add_row)
+
+        self.dict_table = QTableWidget(0, 4)
+        self.dict_table.setHorizontalHeaderLabels(["錯詞", "正確詞", "來源／判斷依據", "操作"])
+        self.dict_table.verticalHeader().setVisible(False)
+        self.dict_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.dict_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self.dict_table.setMaximumHeight(140)
+        dh = self.dict_table.horizontalHeader()
+        dh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        dh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        dh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        dh.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.dict_table.setColumnWidth(3, 64)
+        dc.addWidget(self.dict_table)
+
+        self.lbl_cands = CaptionLabel("觀察中候選：目前無")
+        self.lbl_cands.setWordWrap(True)
+        dc.addWidget(self.lbl_cands)
+        ll.addWidget(dict_card)
+
+        # 即時除錯邏輯監控
+        dbg_hdr = QHBoxLayout()
+        dbg_hdr.addWidget(StrongBodyLabel("即時運作邏輯除錯紀錄"))
+        dbg_hdr.addStretch(1)
+        self.btn_clear_dbg = PushButton("清除紀錄")
+        self.btn_clear_dbg.clicked.connect(lambda: self.dbg_box.clear())
+        dbg_hdr.addWidget(self.btn_clear_dbg)
+        ll.addLayout(dbg_hdr)
+
+        self.dbg_box = QPlainTextEdit()
+        self.dbg_box.setReadOnly(True)
+        self.dbg_box.setMinimumHeight(145)
+        self.dbg_box.setFont(theme_utils.make_font(9))
+        p = theme_utils.palette()
+        self.dbg_box.setStyleSheet(
+            f"QPlainTextEdit {{ background-color: {p['bg_card']}; color: {p['text']}; "
+            f"border: 1px solid {p['border']}; border-radius: 8px; padding: 6px; "
+            f"font-family: 'Cascadia Mono', 'Consolas', 'Microsoft YaHei UI'; font-size: 12px; }}"
+        )
+        ll.addWidget(self.dbg_box, 1)
+        self.stack.addWidget(lab_page)
+
         self.stack.setCurrentIndex(0)
+
+    def _open_lab_page(self) -> None:
+        self._manual_lab = True
+        self._manual_wizard = False
+        self.resize(740, 680)
+        self.pill_switch.setVisible(True)
+        self.stack.setCurrentIndex(2)
+
+    def _close_lab_page(self) -> None:
+        self._manual_lab = False
+        self.resize(590, 470)
+        self.stack.setCurrentIndex(1)
+
+    def _on_lab_setting_changed(self) -> None:
+        self.config.set("punct_polish", bool(self.sw_punct.isChecked()), autosave=False)
+        self.config.set("auto_learn", bool(self.sw_learn.isChecked()), autosave=False)
+        self.config.set("auto_learn_homophone_only", bool(self.sw_homo.isChecked()), autosave=False)
+        self.config.set("auto_learn_threshold", int(self.combo_threshold.currentData() or 2), autosave=True)
+        self.lab_settings_changed.emit()
+
+    def _on_add_rule_clicked(self) -> None:
+        w = self.in_wrong.text().strip()
+        r = self.in_right.text().strip()
+        if not w or not r or w == r:
+            self.show_toast("格式錯誤", "請填入不同的「錯詞」與「正確詞」。", "warning")
+            return
+        self.add_dict_rule_requested.emit(w, r)
+        self.in_wrong.clear()
+        self.in_right.clear()
+
+    def append_debug_log(self, line: str) -> None:
+        self.dbg_box.appendPlainText(line)
+        doc = self.dbg_box.document()
+        if doc.blockCount() > 250:
+            cur = self.dbg_box.textCursor()
+            cur.movePosition(cur.MoveOperation.Start)
+            cur.select(cur.SelectionType.BlockUnderCursor)
+            cur.removeSelectedText()
+            cur.deleteChar()
+
+    def refresh_dict_view(self, rules: dict, rule_meta: dict, candidates: dict) -> None:
+        self.dict_table.setRowCount(len(rules))
+        for row, wrong in enumerate(sorted(rules.keys(), key=lambda k: (rule_meta.get(k, {}).get("source") != "auto", k))):
+            right = rules[wrong]
+            meta = rule_meta.get(wrong) or {}
+            src_txt = "自動" if meta.get("source") == "auto" else "手動"
+            reason = str(meta.get("reason") or src_txt)
+            self.dict_table.setItem(row, 0, QTableWidgetItem(wrong))
+            self.dict_table.setItem(row, 1, QTableWidgetItem(right))
+            self.dict_table.setItem(row, 2, QTableWidgetItem(f"[{src_txt}] {reason}"))
+            btn_del = PushButton("刪除")
+            btn_del.clicked.connect(lambda _=False, w=wrong: self.remove_dict_rule_requested.emit(w))
+            self.dict_table.setCellWidget(row, 3, btn_del)
+
+        if candidates:
+            items = [
+                f"{v.get('wrong')}→{v.get('right')} ({v.get('count', 0)} · {v.get('reason', '')})"
+                for v in candidates.values()
+            ]
+            self.lbl_cands.setText("觀察中候選：" + "  ｜  ".join(items[:8]))
+        else:
+            self.lbl_cands.setText("觀察中候選：目前無")
 
     def _open_manual_wizard(self) -> None:
         self._manual_wizard = True
+        self._manual_lab = False
         self.btn_back_main.setVisible(True)
         self.pill_switch.setVisible(False)
         self.stack.setCurrentIndex(0)
@@ -498,6 +705,10 @@ class ControlPanel(QWidget):
             self.pill_switch.setVisible(False)
             self.btn_back_main.setVisible(ext_env_ready and self._manual_wizard)
             self.lbl_subtitle.setText("環境建置引導 · 請先完成 Chrome 擴充設定")
+        elif self._manual_lab:
+            self.stack.setCurrentIndex(2)
+            self.pill_switch.setVisible(True)
+            self.lbl_subtitle.setText("實驗性功能 · 標點修飾與靜默學習除錯監控")
         else:
             self.stack.setCurrentIndex(1)
             self.pill_switch.setVisible(True)

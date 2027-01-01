@@ -348,6 +348,53 @@ def get_uia_anchor_rect(hwnd: int) -> tuple[int, int, int, int, str] | None:
         return None
 
 
+def read_focused_input_text(hwnd: int, max_chars: int = 2000) -> tuple[str | None, str]:
+    """透過 UI Automation 讀取目前焦點輸入框的文字內容（供實驗性靜默學習比對使用）。
+
+    回傳：(文字或 None, 讀取來源或失敗原因)。
+    """
+    if not is_valid_window(hwnd):
+        return None, "window_invalid"
+    uia_mod, uia = _get_uia()
+    if uia is None or uia_mod is None:
+        return None, "uia_unavailable"
+    target_pid = get_window_pid(hwnd)
+    try:
+        el = uia.GetFocusedElement()
+        if not el:
+            return None, "no_focused_el"
+        if target_pid and int(el.CurrentProcessId or 0) != target_pid:
+            return None, "pid_mismatch"
+
+        # 1) ValuePattern（標準 <textarea> / <input> / 記事本 Edit）
+        try:
+            vp_raw = el.GetCurrentPattern(10002)  # UIA_ValuePatternId
+            if vp_raw:
+                vp = vp_raw.QueryInterface(uia_mod.IUIAutomationValuePattern)
+                val = vp.CurrentValue
+                if val is not None:
+                    return str(val)[:max_chars], "ValuePattern"
+        except Exception:
+            pass
+
+        # 2) TextPattern（Electron / Chromium contenteditable，如 VS Code、Antigravity、ChatGPT、Discord）
+        try:
+            tp_raw = el.GetCurrentPattern(10014)  # UIA_TextPatternId
+            if tp_raw:
+                tp = tp_raw.QueryInterface(uia_mod.IUIAutomationTextPattern)
+                doc = tp.DocumentRange
+                if doc:
+                    txt = doc.GetText(max_chars)
+                    if txt is not None:
+                        return str(txt), "TextPattern"
+        except Exception:
+            pass
+
+        return None, f"no_text_pattern(type={int(el.CurrentControlType or 0)})"
+    except Exception as e:
+        return None, f"err:{type(e).__name__}"
+
+
 def focus_window(hwnd: int) -> bool:
     """盡可能安全地將焦點還原到目標輸入視窗。"""
     if not is_valid_window(hwnd):

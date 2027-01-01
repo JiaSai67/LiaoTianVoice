@@ -27,8 +27,9 @@ from hotkey_manager import HotkeyManager
 from live_preview import LivePreviewBanner
 from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
+from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.6.2"
+VERSION = "1.7.0"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -83,7 +84,16 @@ class AppController(QObject):
         self.app = app
         self.config = ConfigManager()
         self.converter = TextConverter()
+        self.user_dict = UserDictStore()
         self._hk_queue: queue.Queue[str] = queue.Queue()
+
+        # 貼上後靜默學習觀察狀態
+        self._learn_hwnd: int = 0
+        self._learn_title: str = ""
+        self._learn_pasted: str = ""
+        self._learn_deadline: float = 0.0
+        self._learn_last_seen_input: str = ""
+        self._learn_edit_ts: float = 0.0
 
         self._my_pid = os.getpid()
         self._target_hwnd: int = 0
@@ -189,8 +199,13 @@ class AppController(QObject):
         self.panel.toggle_pill_requested.connect(self._toggle_pill)
         self.panel.toggle_preview_requested.connect(self._toggle_preview)
         self.panel.toggle_glow_requested.connect(self._toggle_glow)
+        self.panel.lab_settings_changed.connect(self._on_lab_settings_changed)
+        self.panel.add_dict_rule_requested.connect(self._on_add_dict_rule)
+        self.panel.remove_dict_rule_requested.connect(self._on_remove_dict_rule)
+        self.panel.clear_candidates_requested.connect(self._on_clear_candidates)
         self.panel.settings_changed.connect(self._on_settings_changed)
         self.panel.hotkey_recording_changed.connect(self.hotkeys.set_paused)
+        self._sync_dict_panel()
 
         # 主執行緒 25ms 事件泵
         self._event_timer = QTimer(self)
@@ -216,6 +231,11 @@ class AppController(QObject):
         self._smart_stop_timer = QTimer(self)
         self._smart_stop_timer.setInterval(40)
         self._smart_stop_timer.timeout.connect(self._tick_smart_stop)
+
+        # 實驗性：貼上後靜默學習觀察計時器（每 650ms 讀回目標輸入框比對使用者改動）
+        self._learn_timer = QTimer(self)
+        self._learn_timer.setInterval(650)
+        self._learn_timer.timeout.connect(self._tick_auto_learn)
 
         self.pill.show()
         self._refresh_status_ui()
@@ -445,6 +465,120 @@ class AppController(QObject):
         if not self._glow_done_flash:
             self._sync_glow_state()
 
+    def _dbg(self, msg: str) -> None:
+        line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
+        _log(f"LAB {msg}")
+        self.panel.append_debug_log(line)
+
+    def _sync_dict_panel(self) -> None:
+        self.panel.refresh_dict_view(
+            self.user_dict.rules,
+            self.user_dict.rule_meta,
+            self.user_dict.candidates,
+        )
+
+    def _on_lab_settings_changed(self) -> None:
+        self._dbg(
+            f"設定更新：標點修飾={self.config.get('punct_polish')} | "
+            f"靜默學習={self.config.get('auto_learn')} | "
+            f"僅同音={self.config.get('auto_learn_homophone_only')} | "
+            f"門檻={self.config.get('auto_learn_threshold')}"
+        )
+
+    def _on_add_dict_rule(self, wrong: str, right: str) -> None:
+        if self.user_dict.add_rule(wrong, right, source="manual", reason="手動新增"):
+            self._sync_dict_panel()
+            self._dbg(f"手動新增詞庫：「{wrong}」→「{right}」")
+            self.panel.show_toast("已加入詞庫", f"「{wrong}」→「{right}」已生效。")
+
+    def _on_remove_dict_rule(self, wrong: str) -> None:
+        if self.user_dict.remove_rule(wrong):
+            self._sync_dict_panel()
+            self._dbg(f"移除詞庫：「{wrong}」")
+
+    def _on_clear_candidates(self) -> None:
+        self.user_dict.clear_candidates()
+        self._sync_dict_panel()
+        self._dbg("已清空觀察中候選詞。")
+
+    def _arm_auto_learn(self, target_hwnd: int, target_title: str, pasted_text: str) -> None:
+        self._learn_timer.stop()
+        if not self.config.get("auto_learn", True):
+            return
+        if not target_hwnd or not pasted_text or len(pasted_text.strip()) < 2:
+            return
+        self._learn_hwnd = target_hwnd
+        self._learn_title = target_title
+        self._learn_pasted = pasted_text.strip()
+        self._learn_deadline = time.time() + 10.0
+        self._learn_last_seen_input = ""
+        self._learn_edit_ts = 0.0
+        self._dbg(f"👀 開始觀察修正（視窗：{target_title} | 最多 10 秒）")
+        self._learn_timer.start()
+
+    def _stop_auto_learn(self, reason: str = "") -> None:
+        if self._learn_timer.isActive():
+            self._learn_timer.stop()
+            if reason:
+                self._dbg(f"停止觀察：{reason}")
+        self._learn_pasted = ""
+        self._learn_hwnd = 0
+
+    def _tick_auto_learn(self) -> None:
+        now = time.time()
+        if not self._learn_pasted or not self._learn_hwnd or now > self._learn_deadline:
+            self._stop_auto_learn("觀察時間結束，無偵測到修正")
+            return
+        if not win32_bridge.is_valid_window(self._learn_hwnd):
+            self._stop_auto_learn("目標視窗已關閉")
+            return
+        fg = win32_bridge.get_foreground_hwnd()
+        if fg and fg != self._learn_hwnd and win32_bridge.get_window_pid(fg) != self._my_pid:
+            self._stop_auto_learn("已切換至其他視窗")
+            return
+
+        txt, src = win32_bridge.read_focused_input_text(self._learn_hwnd)
+        if txt is None:
+            self._stop_auto_learn(f"無法讀取輸入框 ({src})")
+            return
+        cur = txt.strip()
+        if not cur:
+            # 使用者可能已按下 Enter 送出或清空對話框
+            self._stop_auto_learn("輸入框已清空／已送出")
+            return
+
+        # 還沒看到與貼上文本不同的編輯，先記住基準
+        if self._learn_pasted in cur:
+            self._learn_last_seen_input = cur
+            self._learn_edit_ts = 0.0
+            return
+
+        # 偵測到文字已改變，等使用者停手 1.0s 再執行比對分析
+        if cur != self._learn_last_seen_input:
+            self._learn_last_seen_input = cur
+            self._learn_edit_ts = now
+            return
+        if self._learn_edit_ts <= 0 or (now - self._learn_edit_ts) < 1.0:
+            return
+
+        segment = locate_edited_segment(self._learn_pasted, cur)
+        if not segment or segment == self._learn_pasted:
+            return
+
+        self._dbg(f"比對來源 [{src}] | 原文：「{self._learn_pasted[:40]}」| 改後：「{segment[:40]}」")
+        logs = self.user_dict.record_observation(
+            self._learn_pasted,
+            segment,
+            threshold=int(self.config.get("auto_learn_threshold", 2)),
+            homophone_only=bool(self.config.get("auto_learn_homophone_only", True)),
+        )
+        for line in logs:
+            self._dbg("  " + line)
+        if not logs:
+            self._dbg("  ℹ️ 未萃取出可學習的替換詞差異")
+        self._sync_dict_panel()
+        self._stop_auto_learn("已完成本次比對")
+
     def _on_interim_received(self, raw_text: str, round_id: int, ts: float) -> None:
         if round_id > 0 and round_id <= self._completed_round_id:
             return
@@ -453,6 +587,7 @@ class AppController(QObject):
         self._last_interim_ts = float(ts or time.time())
         cc_mode = str(self.config.get("opencc_mode", "s2twp"))
         disp, _script, _changed = self.converter.convert_with_info(raw_text, mode=cc_mode)
+        disp, _hits = self.user_dict.apply_rules(disp or raw_text)
         self._last_interim_text = disp or raw_text
         stage = "finishing" if (self._smart_stop_timer.isActive() or not self._voice_active) else "listening"
         if self._preview_anchor_rect.isNull():
@@ -608,6 +743,7 @@ class AppController(QObject):
             _log("BLOCKED start_voice: 未連線通義千問")
             self.pill.set_state(FloatingPill.STATE_ERROR, "尚未連線通義千問", 1800)
             return
+        self._stop_auto_learn("開始新一輪錄音")
         self._smart_stop_timer.stop()
         self._wait_timeout_timer.stop()
         self._round_id += 1
@@ -748,6 +884,7 @@ class AppController(QObject):
             return
         if res_round > self._completed_round_id:
             self._completed_round_id = res_round
+        self._stop_auto_learn("收到新一輪辨識結果")
         self._smart_stop_timer.stop()
         self._wait_timeout_timer.stop()
         self._voice_active = False
@@ -772,14 +909,42 @@ class AppController(QObject):
 
     def _process_incoming_text(self, raw_text: str, source: str, force_paste: bool) -> None:
         cc_mode = str(self.config.get("opencc_mode", "s2twp"))
-        final_text, script, _changed = self.converter.convert_with_info(raw_text, mode=cc_mode)
-        if not final_text:
+        conv_text, script, _changed = self.converter.convert_with_info(raw_text, mode=cc_mode)
+        if not conv_text:
             return
+
+        badge = SCRIPT_LABELS.get(script, "原文輸出")
+        final_text = conv_text
+        self._dbg(f"─── 新回合 [{source}] 簡繁：{badge} ───")
+        self._dbg(f"  原始：{raw_text}")
+
+        # 實驗性 1：本地智慧標點修飾
+        if self.config.get("punct_polish", True):
+            polished, p_logs = polish_punctuation(final_text)
+            if p_logs:
+                for pl in p_logs:
+                    self._dbg(f"  [標點] {pl}")
+                final_text = polished
+            else:
+                self._dbg("  [標點] 無需修改")
+        else:
+            self._dbg("  [標點] 已停用")
+
+        # 實驗性 2：套用個人記憶詞庫（手動＋全自動靜默學習）
+        replaced, d_hits = self.user_dict.apply_rules(final_text)
+        if d_hits:
+            for dh in d_hits:
+                self._dbg(f"  [詞庫] {dh}")
+            final_text = replaced
+        elif self.user_dict.rules:
+            self._dbg("  [詞庫] 未命中")
+
+        if final_text != conv_text:
+            self._dbg(f"  最終：{final_text}")
 
         self._ignore_next_clip = final_text
         self._last_clip_text = final_text
 
-        badge = SCRIPT_LABELS.get(script, "原文輸出")
         ts = datetime.now().strftime("%H:%M:%S")
         self.config.history.insert(
             0,
@@ -806,6 +971,8 @@ class AppController(QObject):
                 self.pill.set_state(FloatingPill.STATE_DONE, f"{badge}・已貼上", 1800)
                 self._flash_glow_done(750)
                 _log(f"PASTE OK -> {target_title}")
+                if not bool(self.config.get("auto_send", False)):
+                    self._arm_auto_learn(target_hwnd, target_title, final_text)
             else:
                 self.pill.set_state(FloatingPill.STATE_ERROR, info, 2600)
                 self._sync_glow_state()
@@ -846,6 +1013,7 @@ class AppController(QObject):
 
     def quit_app(self) -> None:
         _log("APP QUIT")
+        self._learn_timer.stop()
         self._smart_stop_timer.stop()
         self.preview.hide()
         self.glow.hide()

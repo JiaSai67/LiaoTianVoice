@@ -14,6 +14,7 @@ build/
 # Local Runtime Config & Secrets
 config.json
 history.json
+user_dict.json
 .chrome_profile/
 .env
 .env.*
