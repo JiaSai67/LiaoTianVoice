@@ -29,7 +29,7 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.1"
+VERSION = "1.7.2"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -764,7 +764,12 @@ class AppController(QObject):
             self.pill.set_state(FloatingPill.STATE_ERROR, "尚未連線通義千問", 1800)
             return
         self._stop_auto_learn("開始新一輪錄音")
-        self.preview_editor.hide()
+        # 關鍵 UX：若使用者還在編輯上一輪預覽框時直接又按快捷鍵 → 先把上一輪文字學習並送出貼上，絕不當垃圾丟掉！
+        if self.preview_editor.isVisible():
+            pending_txt = self.preview_editor.current_text()
+            self.preview_editor.hide()
+            self._dbg("編輯中直接按快捷鍵開始新一輪 → 自動將上一輪內容學習並送出貼上！")
+            self._on_preview_editor_submitted(pending_txt)
         self._smart_stop_timer.stop()
         self._wait_timeout_timer.stop()
         self._round_id += 1
