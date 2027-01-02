@@ -39,7 +39,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_send": False,
     "paste_delay_ms": 120,
     "live_preview": True,
-    "edit_before_paste": True,
     "punct_polish": False,
     "auto_learn": True,
     "auto_learn_homophone_only": True,
