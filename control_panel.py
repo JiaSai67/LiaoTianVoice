@@ -33,7 +33,7 @@ import theme_utils
 from config_manager import ConfigManager
 from hotkey_manager import format_hotkey_token
 
-EXPECTED_EXT_VERSION = "1.4.1"
+EXPECTED_EXT_VERSION = "1.4.2"
 
 _QT_KEY_MAP: dict[int, str] = {
     Qt.Key.Key_Space: "space",
@@ -396,7 +396,7 @@ class ControlPanel(QWidget):
         cc.addLayout(glow_row)
 
         smart_note = CaptionLabel(
-            "智慧自動收尾已啟用：按結束鍵時會依千問即時吐字動態等待（250～950 ms）；短按誤觸或無語音會自動安靜取消。"
+            "極速智慧收尾已啟用：若已停頓 ≥0.4s 會立即停止，還在吐字則動態收尾（140～750 ms）；短按誤觸自動取消。"
         )
         smart_note.setWordWrap(True)
         cc.addWidget(smart_note)
@@ -480,6 +480,17 @@ class ControlPanel(QWidget):
         r2.addWidget(self.sw_learn)
         r2.addStretch(1)
         lc.addLayout(r2)
+
+        r2b = QHBoxLayout()
+        r2b.addWidget(BodyLabel("詞庫同音自動匹配："))
+        self.sw_homo_dict = SwitchButton()
+        self.sw_homo_dict.setOnText("開（3 字以上完全同音自動修正，如天福書→天賦樹）")
+        self.sw_homo_dict.setOffText("關")
+        self.sw_homo_dict.setChecked(bool(self.config.get("homophone_dict_match", True)))
+        self.sw_homo_dict.checkedChanged.connect(self._on_lab_setting_changed)
+        r2b.addWidget(self.sw_homo_dict)
+        r2b.addStretch(1)
+        lc.addLayout(r2b)
 
         r3 = QHBoxLayout()
         r3.addWidget(BodyLabel("僅學同音／近音詞："))
@@ -581,6 +592,7 @@ class ControlPanel(QWidget):
     def _on_lab_setting_changed(self) -> None:
         self.config.set("punct_polish", bool(self.sw_punct.isChecked()), autosave=False)
         self.config.set("auto_learn", bool(self.sw_learn.isChecked()), autosave=False)
+        self.config.set("homophone_dict_match", bool(self.sw_homo_dict.isChecked()), autosave=False)
         self.config.set("auto_learn_homophone_only", bool(self.sw_homo.isChecked()), autosave=False)
         self.config.set("auto_learn_threshold", int(self.combo_threshold.currentData() or 2), autosave=True)
         self.lab_settings_changed.emit()

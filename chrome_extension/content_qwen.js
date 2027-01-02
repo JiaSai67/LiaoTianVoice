@@ -2,13 +2,13 @@
   if (window.__liaotianQwenLoaded) return;
   window.__liaotianQwenLoaded = true;
 
-  const EXT_VERSION = "1.4.1";
+  const EXT_VERSION = "1.4.2";
   const SITE_ID = "qwen";
   const HEARTBEAT_MS = 1200;
-  const ARMED_POLL_MS = 120;
-  const INTERIM_POLL_MS = 100;
-  // 按下確認 ✓ 後等待 Qwen 結束錄音並把最終文字寫入 textarea，穩定 700ms 後抓取並清空（防吞尾字）
-  const DEBOUNCE_MS = 700;
+  const ARMED_POLL_MS = 60;
+  const INTERIM_POLL_MS = 90;
+  // 按下確認 ✓ 後等待最終文字穩定 320ms 即抓取並清空（配合智慧收尾，比舊版 700ms 快約 0.4s）
+  const DEBOUNCE_MS = 320;
   // 若按結束後 2200ms 仍完全沒有文字（誤觸未講話），主動回報 no_speech 立即解除等待
   const EMPTY_WAIT_MS = 2200;
 
@@ -568,8 +568,8 @@
 
     let stillActive = isRecordingUI();
     if (stillActive) {
-      for (let i = 0; i < 15; i++) {
-        await sleep(60);
+      for (let i = 0; i < 20; i++) {
+        await sleep(35);
         if (!isRecordingUI()) {
           stillActive = false;
           break;

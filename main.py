@@ -13,7 +13,7 @@ from datetime import datetime
 
 from PySide6.QtCore import QObject, QRect, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 from qfluentwidgets import Theme, setTheme
 
 import chrome_launcher
@@ -29,19 +29,42 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.7.7"
+VERSION = "1.8.0"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
 LOG_PATH = os.path.join(LOG_DIR, "runtime.log")
+LOG_MAX_BYTES = 1_500_000  # 1.5 MB 自動輪替成 .bak
 
-# 智慧自動收尾參數：按結束後最少保留 250ms；若千問仍在吐字，延至停頓 300ms 後停止（上限 950ms）
-SMART_STOP_MIN_S = 0.25
-SMART_STOP_QUIET_S = 0.30
-SMART_STOP_MAX_S = 0.95
+# 極速智慧自動收尾參數：
+# 若按下結束前千問已安靜 >= 0.40s → 立即停止（0 ms 額外等待！）
+# 若仍在即時吐字 → 至少等 140ms，直到停頓 240ms 或達上限 750ms
+SMART_STOP_ALREADY_QUIET_S = 0.40
+SMART_STOP_MIN_S = 0.14
+SMART_STOP_QUIET_S = 0.24
+SMART_STOP_MAX_S = 0.75
 # 誤觸防呆：低於 0.6s 且無任何即時文字 → 視為誤觸直接無聲取消；整段無語音逾時 3.0s
 SHORT_MISCLICK_S = 0.60
 EMPTY_WAIT_TIMEOUT_MS = 3000
+
+_MUTEX_HANDLE = None
+
+
+def _acquire_single_instance_mutex() -> bool:
+    """Windows 單實例鎖，避免重複開啟搶佔埠號 18765。"""
+    global _MUTEX_HANDLE
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        handle = k32.CreateMutexW(None, False, "Local\\LiaoTianVoice_SingleInstance")
+        if handle:
+            _MUTEX_HANDLE = handle
+            if k32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+                return False
+    except Exception:
+        pass
+    return True
 
 
 def _log(msg: str) -> None:
@@ -53,6 +76,11 @@ def _log(msg: str) -> None:
         pass
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
+        if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > LOG_MAX_BYTES:
+            bak_path = LOG_PATH + ".bak"
+            if os.path.exists(bak_path):
+                os.remove(bak_path)
+            os.replace(LOG_PATH, bak_path)
         with open(LOG_PATH, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except Exception:
@@ -129,13 +157,9 @@ class AppController(QObject):
         self.preview = LivePreviewBanner()
         self.preview.set_enabled(bool(self.config.get("live_preview", True)))
 
-        # 全螢幕邊緣光芒（黃=未接入、紅=錄音、藍=智慧收尾／擷取、綠閃=完成）
+        # 全螢幕邊緣光芒（黃=未接入、紅=錄音、藍=智慧收尾／擷取）
         self.glow = ScreenEdgeGlow()
         self.glow.set_enabled(bool(self.config.get("screen_glow", True)))
-        self._glow_done_timer = QTimer(self)
-        self._glow_done_timer.setSingleShot(True)
-        self._glow_done_timer.timeout.connect(self._sync_glow_state)
-        self._glow_done_flash = False
 
         self.panel = ControlPanel(VERSION, self.config, EXTENSION_DIR)
 
@@ -371,13 +395,7 @@ class AppController(QObject):
         self.glow.set_enabled(bool(enabled))
         self._sync_glow_state()
 
-    def _flash_glow_done(self, ms: int = 750) -> None:
-        self._glow_done_flash = True
-        self.glow.set_mode(ScreenEdgeGlow.MODE_DONE)
-        self._glow_done_timer.start(ms)
-
     def _sync_glow_state(self) -> None:
-        self._glow_done_flash = False
         if self._voice_active:
             self.glow.set_mode(ScreenEdgeGlow.MODE_LISTENING)
             return
@@ -452,8 +470,7 @@ class AppController(QObject):
             "千問",
         )
         self.panel.update_bridge_status(st, tgt_title)
-        if not self._glow_done_flash:
-            self._sync_glow_state()
+        self._sync_glow_state()
 
     def _on_bridge_status(self, status: dict) -> None:
         _, tgt_title = self._resolve_paste_target()
@@ -464,8 +481,7 @@ class AppController(QObject):
             "千問",
         )
         self.panel.update_bridge_status(status, tgt_title)
-        if not self._glow_done_flash:
-            self._sync_glow_state()
+        self._sync_glow_state()
 
     def _dbg(self, msg: str) -> None:
         line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
@@ -483,6 +499,7 @@ class AppController(QObject):
         self._dbg(
             f"設定更新：標點修飾={self.config.get('punct_polish')} | "
             f"靜默學習={self.config.get('auto_learn')} | "
+            f"同音自動匹配={self.config.get('homophone_dict_match')} | "
             f"僅同音={self.config.get('auto_learn_homophone_only')} | "
             f"門檻={self.config.get('auto_learn_threshold')}"
         )
@@ -596,7 +613,10 @@ class AppController(QObject):
         self._last_interim_ts = float(ts or time.time())
         cc_mode = str(self.config.get("opencc_mode", "s2twp"))
         disp, _script, _changed = self.converter.convert_with_info(raw_text, mode=cc_mode)
-        disp, _hits = self.user_dict.apply_rules(disp or raw_text)
+        disp, _hits = self.user_dict.apply_rules(
+            disp or raw_text,
+            homophone_match=bool(self.config.get("homophone_dict_match", True)),
+        )
         self._last_interim_text = disp or raw_text
         stage = "finishing" if (self._smart_stop_timer.isActive() or not self._voice_active) else "listening"
         if self._preview_anchor_rect.isNull():
@@ -783,8 +803,8 @@ class AppController(QObject):
         elapsed = now - self._stop_press_ts
         if elapsed < SMART_STOP_MIN_S:
             return
-        # 若錄音期間有收到即時文字更新，則等文字停止變動 300ms；否則過了 250ms 即可收尾；最長不超過 950ms
-        quiet_for = now - max(self._stop_press_ts, self._last_interim_ts)
+        # 以「最後一次收到即時文字」算安靜時間：若使用者按停止前早已停頓，立即收尾不再多等！
+        quiet_for = now - (self._last_interim_ts if self._last_interim_ts else self._stop_press_ts)
         if quiet_for >= SMART_STOP_QUIET_S or elapsed >= SMART_STOP_MAX_S:
             reason = "quiet" if quiet_for >= SMART_STOP_QUIET_S else "cap"
             self._flush_stop_voice(reason=f"{reason}:{int(elapsed * 1000)}ms")
@@ -824,7 +844,12 @@ class AppController(QObject):
         self._waiting_result = True
         self._pending_stop_round = self._round_id
         self._stop_press_ts = time.time()
-        _log(f"SMART_STOP_ARMED round={self._round_id} last_interim_age={round(self._stop_press_ts - self._last_interim_ts, 3) if self._last_interim_ts else -1}s")
+        age = (self._stop_press_ts - self._last_interim_ts) if self._last_interim_ts else -1.0
+        _log(f"SMART_STOP_ARMED round={self._round_id} last_interim_age={round(age, 3)}s")
+        # 關鍵加速：若按結束前千問早已安靜 >= 0.40s，直接 0ms 立即停止，省下 330ms 空等！
+        if age >= SMART_STOP_ALREADY_QUIET_S:
+            self._flush_stop_voice(reason=f"already_quiet:{int(age * 1000)}ms")
+            return
         self.pill.set_state(FloatingPill.STATE_PROCESSING, "智慧收尾中…")
         self.preview.update_text(self._last_interim_text, "finishing")
         self._sync_glow_state()
@@ -939,8 +964,11 @@ class AppController(QObject):
         else:
             self._dbg("  [標點] 已停用")
 
-        # 實驗性 2：套用個人記憶詞庫（手動＋全自動靜默學習）
-        replaced, d_hits = self.user_dict.apply_rules(final_text)
+        # 實驗性 2：套用個人記憶詞庫（精準替換＋3 字以上完全同音自動匹配）
+        replaced, d_hits = self.user_dict.apply_rules(
+            final_text,
+            homophone_match=bool(self.config.get("homophone_dict_match", True)),
+        )
         if d_hits:
             for dh in d_hits:
                 self._dbg(f"  [詞庫] {dh}")
@@ -1037,6 +1065,13 @@ def main() -> int:
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication(sys.argv)
+    if not _acquire_single_instance_mutex():
+        QMessageBox.information(
+            None,
+            f"LiaoTian Voice v{VERSION}",
+            "LiaoTian Voice 已經在背景執行中。\n請查看系統匣圖示或浮動語音按鈕。",
+        )
+        return 0
     app.setQuitOnLastWindowClosed(False)
     app.setFont(theme_utils.make_font(10))
     setTheme(Theme.AUTO)

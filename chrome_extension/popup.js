@@ -17,7 +17,7 @@ function refreshStatus() {
     }
     const st = resp.data.status || {};
     if (st.connected) {
-      connEl.textContent = `● 已連線（通義千問 · v${st.version || "1.4.1"}）`;
+      connEl.textContent = `● 已連線（通義千問 · v${st.version || "1.4.2"}）`;
       connEl.className = "status ok";
       const lg = st.logged_in === true ? "已登入" : st.logged_in === false ? "未登入" : "已連線";
       detailEl.textContent = `狀態：${lg}`;

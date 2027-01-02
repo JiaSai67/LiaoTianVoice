@@ -313,17 +313,46 @@ class UserDictStore:
         self.candidates.clear()
         self.save()
 
-    def apply_rules(self, text: str) -> tuple[str, list[str]]:
+    def apply_rules(self, text: str, *, homophone_match: bool = False) -> tuple[str, list[str]]:
         if not text or not self.rules:
             return text, []
         cur = text
         hits: list[str] = []
-        # 長詞優先，確保「天賦數」不會被較短規則搶先替換
+        # 1) 精準字串替換（長詞優先，確保「天賦數」不會被較短規則搶先替換）
         for wrong in sorted(self.rules.keys(), key=len, reverse=True):
             right = self.rules[wrong]
             if wrong in cur:
                 cur = cur.replace(wrong, right)
                 hits.append(f"詞庫替換：「{wrong}」→「{right}」")
+
+        # 2) 同音自動匹配（僅限 3 字以上純中文目標詞，完全同音才替換，防止誤傷）
+        if homophone_match and _PYPINYIN_OK and lazy_pinyin is not None:
+            targets_seen: set[str] = set()
+            target_words = sorted(
+                {v for v in self.rules.values() if len(v) >= 3 and len(_CJK_RE.findall(v)) == len(v)},
+                key=len,
+                reverse=True,
+            )
+            for right in target_words:
+                if right in targets_seen:
+                    continue
+                targets_seen.add(right)
+                target_py = lazy_pinyin(right, style=Style.NORMAL)
+                n = len(right)
+                i = 0
+                out_parts: list[str] = []
+                while i < len(cur):
+                    if i + n <= len(cur):
+                        chunk = cur[i : i + n]
+                        if chunk != right and len(_CJK_RE.findall(chunk)) == n:
+                            if lazy_pinyin(chunk, style=Style.NORMAL) == target_py:
+                                out_parts.append(right)
+                                hits.append(f"同音自動修正：「{chunk}」→「{right}」 ({' '.join(target_py)})")
+                                i += n
+                                continue
+                    out_parts.append(cur[i])
+                    i += 1
+                cur = "".join(out_parts)
         return cur, hits
 
     def record_observation(

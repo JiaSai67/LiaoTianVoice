@@ -18,14 +18,12 @@ class ScreenEdgeGlow(QWidget):
     - disconnected：琥珀橘黃光芒（豆包／元寶尚未接入）
     - listening：紅色呼吸光芒（錄音中）
     - processing：藍色呼吸光芒（擷取／轉換語音文字中）
-    - done：短暫綠色閃光（貼上完成）
     """
 
     MODE_OFF = "off"
     MODE_DISCONNECTED = "disconnected"
     MODE_LISTENING = "listening"
     MODE_PROCESSING = "processing"
-    MODE_DONE = "done"
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -119,8 +117,6 @@ class ScreenEdgeGlow(QWidget):
             # 柔和琥珀黃未接入提示（低干擾）
             alpha = 46 + pulse * 44
             return QColor(255, 180, 48), 28, alpha
-        if self._mode == self.MODE_DONE:
-            return QColor(64, 210, 118), 32, 130
         return QColor(0, 0, 0), 0, 0
 
     def paintEvent(self, event) -> None:  # noqa: N802

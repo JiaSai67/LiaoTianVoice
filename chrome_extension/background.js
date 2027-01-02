@@ -1,7 +1,7 @@
 const BRIDGE_BASE = "http://127.0.0.1:18765";
 const SITE_ID = "qwen";
 const SITE_PATTERNS = ["https://chat.qwen.ai/*"];
-const EXT_VERSION = "1.4.1";
+const EXT_VERSION = "1.4.2";
 
 let pollRunning = false;
 let swHeartbeatTimer = null;
