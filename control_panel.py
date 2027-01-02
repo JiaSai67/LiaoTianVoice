@@ -253,8 +253,8 @@ class ControlPanel(QWidget):
         self.extension_dir = extension_dir
 
         self.setWindowTitle(f"LiaoTian Voice v{version} — 通義千問語音橋接")
-        self.resize(590, 470)
-        self.setMinimumSize(530, 420)
+        self.resize(590, 505)
+        self.setMinimumSize(540, 460)
         self.setFont(theme_utils.make_font(10))
         self._manual_wizard = False
 
@@ -395,8 +395,27 @@ class ControlPanel(QWidget):
         glow_row.addStretch(1)
         cc.addLayout(glow_row)
 
+        guard_row = QHBoxLayout()
+        guard_row.addWidget(BodyLabel("忽略模擬按鍵："))
+        self.ignore_inj_switch = SwitchButton()
+        self.ignore_inj_switch.setOnText("開")
+        self.ignore_inj_switch.setOffText("關")
+        self.ignore_inj_switch.setChecked(bool(self.config.get("ignore_injected_hotkeys", True)))
+        self.ignore_inj_switch.checkedChanged.connect(self._on_guard_setting_changed)
+        guard_row.addWidget(self.ignore_inj_switch)
+        guard_row.addSpacing(18)
+        guard_row.addWidget(BodyLabel("對戰防誤觸："))
+        self.ignore_game_switch = SwitchButton()
+        self.ignore_game_switch.setOnText("開（LoL 對戰中暫停）")
+        self.ignore_game_switch.setOffText("關")
+        self.ignore_game_switch.setChecked(bool(self.config.get("ignore_game_hotkeys", True)))
+        self.ignore_game_switch.checkedChanged.connect(self._on_guard_setting_changed)
+        guard_row.addWidget(self.ignore_game_switch)
+        guard_row.addStretch(1)
+        cc.addLayout(guard_row)
+
         smart_note = CaptionLabel(
-            "極速智慧收尾已啟用：若已停頓 ≥0.4s 會立即停止，還在吐字則動態收尾（140～750 ms）；短按誤觸自動取消。"
+            "已阻擋軟體／巨集注入按鍵並啟用實體修飾鍵校驗；極速智慧收尾停頓 ≥0.4s 即刻停止（140～750 ms）。"
         )
         smart_note.setWordWrap(True)
         cc.addWidget(smart_note)
@@ -586,7 +605,7 @@ class ControlPanel(QWidget):
 
     def _close_lab_page(self) -> None:
         self._manual_lab = False
-        self.resize(590, 470)
+        self.resize(590, 505)
         self.stack.setCurrentIndex(1)
 
     def _on_lab_setting_changed(self) -> None:
@@ -658,6 +677,11 @@ class ControlPanel(QWidget):
         self.config.set("hotkey", spec, autosave=True)
         self.settings_changed.emit()
         self.show_toast("已更新快捷鍵", f"全域快捷鍵已設為：{spec.replace('+', ' + ')}")
+
+    def _on_guard_setting_changed(self) -> None:
+        self.config.set("ignore_injected_hotkeys", bool(self.ignore_inj_switch.isChecked()), autosave=False)
+        self.config.set("ignore_game_hotkeys", bool(self.ignore_game_switch.isChecked()), autosave=True)
+        self.settings_changed.emit()
 
     def update_bridge_status(self, status: dict, target_title: str) -> None:
         p = theme_utils.palette()

@@ -154,6 +154,45 @@ def get_window_pid(hwnd: int) -> int:
         return 0
 
 
+def get_window_process_name(hwnd: int) -> str:
+    """透過 QueryFullProcessImageNameW 取得視窗對應的執行檔名稱（例如 League of Legends.exe）。"""
+    pid = get_window_pid(hwnd)
+    if not pid:
+        return ""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(520)
+        size = wintypes.DWORD(len(buf))
+        if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            path = buf.value
+            return path.rsplit("\\", 1)[-1] if "\\" in path else path
+        return ""
+    except Exception:
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def get_live_held_modifiers() -> set[str]:
+    """透過 Windows GetAsyncKeyState 即時查詢實體修飾鍵按下狀態，防止掉 WM_KEYUP 卡鍵。"""
+    held: set[str] = set()
+    try:
+        if (user32.GetAsyncKeyState(0x11) & 0x8000) or (user32.GetAsyncKeyState(0xA2) & 0x8000) or (user32.GetAsyncKeyState(0xA3) & 0x8000):
+            held.add("ctrl")
+        if (user32.GetAsyncKeyState(0x12) & 0x8000) or (user32.GetAsyncKeyState(0xA4) & 0x8000) or (user32.GetAsyncKeyState(0xA5) & 0x8000):
+            held.add("alt")
+        if (user32.GetAsyncKeyState(0x10) & 0x8000) or (user32.GetAsyncKeyState(0xA0) & 0x8000) or (user32.GetAsyncKeyState(0xA1) & 0x8000):
+            held.add("shift")
+        if (user32.GetAsyncKeyState(0x5B) & 0x8000) or (user32.GetAsyncKeyState(0x5C) & 0x8000):
+            held.add("win")
+    except Exception:
+        pass
+    return held
+
+
 def is_valid_window(hwnd: int) -> bool:
     if not hwnd:
         return False

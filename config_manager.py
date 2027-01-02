@@ -16,6 +16,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "bridge_port": 18765,
     "hotkey": "CapsLock",
     "hotkey_mode": "toggle",  # "toggle" or "hold"
+    "ignore_injected_hotkeys": True,
+    "ignore_game_hotkeys": True,
     "auto_paste": True,
     "auto_send": False,
     "paste_delay_ms": 80,

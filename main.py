@@ -29,7 +29,7 @@ from screen_glow import ScreenEdgeGlow
 from text_converter import SCRIPT_LABELS, TextConverter
 from text_polisher import UserDictStore, locate_edited_segment, polish_punctuation
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 EXTENSION_DIR = os.path.join(APP_DIR, "chrome_extension")
 LOG_DIR = os.path.join(APP_DIR, ".scratch")
@@ -198,10 +198,15 @@ class AppController(QObject):
         if not ok:
             self.panel.show_toast("橋接啟動失敗", msg, "error")
 
-        # 啟動全域快捷鍵
+        # 啟動全域快捷鍵（阻擋注入／模擬按鍵、即時校驗修飾鍵與遊戲防誤觸）
         self.hotkeys = HotkeyManager(
             on_press=lambda: self._hk_queue.put("press"),
             on_release=lambda: self._hk_queue.put("release"),
+            on_diag=lambda msg: self._hk_queue.put(f"diag:{msg}"),
+        )
+        self.hotkeys.set_guards(
+            ignore_injected=bool(self.config.get("ignore_injected_hotkeys", True)),
+            ignore_games=bool(self.config.get("ignore_game_hotkeys", True)),
         )
         self.hotkeys.start(self.config.get("hotkey", "CapsLock"))
 
@@ -280,6 +285,8 @@ class AppController(QObject):
                     self._on_hotkey_press()
                 elif ev == "release":
                     self._on_hotkey_release()
+                elif ev.startswith("diag:"):
+                    _log(ev[5:])
             except Exception:
                 _log("Hotkey handler error:\n" + traceback.format_exc())
 
@@ -1029,6 +1036,10 @@ class AppController(QObject):
         hk = self.config.get("hotkey", "CapsLock")
         self.pill.set_hotkey_label(hk)
         self.pill.set_auto_send(bool(self.config.get("auto_send", False)))
+        self.hotkeys.set_guards(
+            ignore_injected=bool(self.config.get("ignore_injected_hotkeys", True)),
+            ignore_games=bool(self.config.get("ignore_game_hotkeys", True)),
+        )
         self.hotkeys.start(hk)
 
     def open_extension_dir(self) -> None:
